@@ -114,6 +114,38 @@ function eid_ensure_schema(PDO $pdo = null)
     eid_link_pages($pdo, 'pages_linked_3', false);
     eid_news_details($pdo);
     eid_swap_about_columns($pdo);
+    eid_update_org_details($pdo);
+}
+
+/**
+ * One-time pass: the sample phone, e-mail and licence texts still saved in the site's settings and sections become the
+ * foundation's real ones. Only these exact old texts change, so anything the owner has already rewritten stays.
+ */
+function eid_update_org_details(PDO $pdo)
+{
+    if (q("SELECT k FROM settings WHERE k = 'org_details_updated'", [], $pdo)) return;
+    $new = [
+        '+974 4000 0000' => '+974 4040 5555',
+        'info@eid-charity.qa' => 'info@eidcharity.net',
+        'رقم الترخيص: 001/2010' => 'رقم قيد المنشأة: 00005903',
+        'License No: 001/2010' => 'Establishment Registration No: 00005903',
+        'مرخصة من وزارة التنمية الاجتماعية والأسرة' => 'مرخصة من هيئة تنظيم الأعمال الخيرية',
+        'مرخص من وزارة التنمية الاجتماعية والأسرة' => 'مرخص من هيئة تنظيم الأعمال الخيرية',
+        'Licensed by Ministry of Social Development & Family' => 'Licensed by the Regulatory Authority for Charitable Activities',
+    ];
+    $pdo->beginTransaction();
+    try {
+        q("INSERT INTO settings (k, v) VALUES ('org_details_updated', ?)", [json_encode(gmdate('c'))], $pdo);
+        foreach (['settings' => ['k', 'v'], 'sections' => ['id', 'content'], 'section_items' => ['id', 'content']] as $table => [$key, $col]) {
+            foreach (q("SELECT $key AS id, $col AS c FROM $table" . ($table === 'settings' ? " WHERE k = 'site'" : ''), [], $pdo) as $r) {
+                $text = strtr((string)$r['c'], $new); // none of these texts has a character that JSON escapes here (see jenc)
+                if ($text !== (string)$r['c']) q("UPDATE $table SET $col = ? WHERE $key = ?", [$text, $r['id']], $pdo);
+            }
+        }
+        $pdo->commit();
+    } catch (PDOException $e) {
+        $pdo->rollBack(); // another request is doing it right now, or the next one tries again
+    }
 }
 
 /**
