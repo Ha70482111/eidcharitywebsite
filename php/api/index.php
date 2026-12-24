@@ -761,6 +761,7 @@ route('PUT', '/api/admin/password', function ($ctx) {
 
 require __DIR__ . '/payments.php'; // SkipCash: /api/pay… and /api/admin/donations
 require __DIR__ . '/receipts.php'; // numbered receipts for paid donations: page, e-mail, settings
+require __DIR__ . '/reports.php'; // donation reports in /admin#/donations
 
 // ── dispatcher ──────────────────────────────────────────────────────────────
 function send_json($status, $data)

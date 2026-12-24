@@ -2,7 +2,7 @@
 // Starts PHP's built-in server with SQLite (instead of MySQL) in a temporary folder.
 const test = require('node:test')
 const assert = require('node:assert')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -737,6 +737,75 @@ test('donation receipts', async () => {
   config('live')
   assert.equal((await donate()).receipt_no, no(8))
   fs.rmSync(file)
+})
+
+test('donation reports', async () => {
+  // old dates keep these rows apart from the payments of the previous tests
+  const [a, b] = (await call('GET', '/api/donations', undefined, null)).data.donations[0].items
+  const general = { id: 'general', name: 'تبرع عام - زكاة' }
+  const rows = [
+    // [status, is_test, amount, phone, created_at, paid_at, card, items, gift]
+    ['paid', 0, 100, '+97400000001', '2020-03-09T20:59:00+00:00', '2020-03-09T21:00:00+00:00', 'Visa', [{ id: String(a.id), name: 'أ', amount: '60.00' }, { ...general, amount: '40.00' }], null], // 10 March, 00:00 in Qatar
+    ['paid', 0, 50.25, '+97400000001', '2020-03-10T10:00:00+00:00', '2020-03-10T20:59:59+00:00', 'Visa', [{ id: String(a.id), name: 'أ', amount: '25.25' }, { id: String(a.id), name: 'أ', amount: '25.00' }], null], // 10 March, 23:59 in Qatar
+    ['paid', 0, 1000, '+97400000002', '2020-03-10T21:00:00+00:00', '2020-03-10T21:00:00+00:00', 'Mastercard', [{ id: String(b.id), name: 'ب', amount: '1000.00' }], { to: 'سارة' }], // 11 March
+    ['paid', 0, 70, '+97400000003', '2020-03-08T10:00:00+00:00', '2020-03-08T10:00:00+00:00', '', [{ id: '999999', name: '100% محذوف', amount: '70.00' }], null], // the period before
+    ['failed', 0, 500, '+97400000004', '2020-03-10T10:00:00+00:00', null, '', [{ ...general, amount: '500.00' }], null],
+    ['refunded', 0, 20, '+97400000004', '2020-03-10T10:00:00+00:00', '2020-03-10T10:00:00+00:00', 'Visa', [{ ...general, amount: '20.00' }], null],
+    ['paid', 1, 9000, '+97400000005', '2020-03-10T10:00:00+00:00', '2020-03-10T10:00:00+00:00', 'Visa', [{ ...general, amount: '9000.00' }], null],
+  ].map((r, i) => [`EIDREPORT${i}`, ...r.slice(0, 3), `متبرع ${i}`, ...r.slice(3, 7), JSON.stringify({ items: r[7], gift: r[8], lang: 'ar' }), r[0] === 'pending' || r[0] === 'failed' ? null : `OLD-${i}`])
+  const code = `$db = new PDO('sqlite:' . $argv[1]); $st = $db->prepare('INSERT INTO donations (ref, status, is_test, amount, name, phone, created_at, paid_at, card_type, content, receipt_no) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+    foreach (json_decode($argv[2], true) as $r) $st->execute($r);`
+  const res = spawnSync('php', ['-r', code, path.join(tmp, 'db.sqlite'), JSON.stringify(rows)])
+  assert.equal(res.status, 0, String(res.stderr) + String(res.stdout))
+  const report = async qs => (await call('GET', `/api/admin/donations/report?${qs}`)).data
+  const list = async qs => (await call('GET', `/api/admin/donations/list?${qs}`)).data
+  const period = 'from=2020-03-10&to=2020-03-11'
+  const flat = l => l.filter(x => x.count).map(x => [x.key, x.count, x.amount])
+
+  for (const p of ['report', 'list', 'projects']) assert.equal((await call('GET', `/api/admin/donations/${p}`, undefined, null)).status, 401)
+  assert.equal((await call('GET', '/api/admin/donations/report?from=2020-02-31')).status, 400)
+  assert.equal((await call('GET', '/api/admin/donations/report?from=2020-03-12&to=2020-03-10')).status, 400)
+
+  // days are Qatar days; refunded, failed and test payments are not money collected
+  let r = await report(period)
+  assert.deepEqual([r.amount, r.count, r.max, r.donors, r.repeat_donors], [1150.25, 3, 1000, 2, 1])
+  assert.deepEqual(flat(r.series), [['2020-03-10', 2, 150.25], ['2020-03-11', 1, 1000]])
+  assert.deepEqual(r.prev, { from: '2020-03-08', to: '2020-03-09', count: 1, amount: 70, donors: 1 })
+  assert.deepEqual(r.statuses, { failed: { count: 1, amount: 500 }, paid: { count: 3, amount: 1150.25 }, refunded: { count: 1, amount: 20 } })
+  assert.deepEqual(flat(r.projects), [[String(b.id), 1, 1000], [String(a.id), 2, 110.25], ['general', 1, 40]], 'two lines of one project are one donation')
+  assert.deepEqual(flat(r.types), [['gift', 1, 1000], ['project', 2, 110.25], ['general', 1, 40]])
+  assert.deepEqual(flat(r.cards), [['Mastercard', 1, 1000], ['Visa', 2, 150.25]])
+  assert.deepEqual(flat(r.hours), [['0', 2, 1100], ['23', 1, 50.25]])
+  assert.deepEqual(flat(r.weekdays), [['2', 2, 150.25], ['3', 1, 1000]])
+  assert.deepEqual(flat(r.sizes), [['50', 1, 50.25], ['100', 1, 100], ['1000', 1, 1000]])
+  assert.deepEqual(r.top_donors.map(d => [d.phone, d.name, d.amount]), [['+97400000002', 'متبرع 2', 1000], ['+97400000001', 'متبرع 1', 150.25]])
+  assert.equal((await report(`${period}&test=1`)).amount, 9000)
+  r = await report('')
+  assert.deepEqual([r.from, r.by, r.prev, r.series[0].key], ['2020-03-08', 'month', null, '2020-03'])
+  assert.equal(r.series.reduce((n, x) => n + x.count, 0), r.count, 'every payment is in the chart')
+
+  // the payments table: filters, and cards that ignore the chosen status
+  r = await list(`${period}&status=paid`)
+  assert.deepEqual([r.total, r.donations.map(d => d.ref), r.statuses.failed.count], [3, ['EIDREPORT2', 'EIDREPORT1', 'EIDREPORT0'], 1])
+  const refs = async qs => (await list(qs)).donations.map(d => d.ref)
+  assert.deepEqual(await refs(`${period}&status=unsuccessful`), ['EIDREPORT4'])
+  assert.deepEqual(await refs(`${period}&project=gift`), ['EIDREPORT2'])
+  assert.deepEqual(await refs(`${period}&project=${a.id}`), ['EIDREPORT1', 'EIDREPORT0'])
+  assert.deepEqual(await refs('q=٩٧٤٠٠٠٠٠٠٠٣'), ['EIDREPORT3'], 'Arabic digits work')
+  assert.deepEqual(await refs(`q=${encodeURIComponent('100%')}`), ['EIDREPORT3'], '% is a plain character')
+  assert.deepEqual(await refs('q=EIDREPORT_'), [])
+  assert.deepEqual(await refs('q=old-2'), ['EIDREPORT2'])
+  r = await list('page=999')
+  assert.equal(r.page, r.pages)
+
+  // projects: the period's payments, and money for projects deleted since
+  const projects = async qs => (await call('GET', `/api/admin/donations/projects?${qs}`)).data.projects
+  let p = await projects(period)
+  assert.deepEqual([a, b].map(x => { const y = p.find(z => z.id === String(x.id)); return [y.online, y.count, y.state] }), [[110.25, 2, 'active'], [1000, 1, 'active']])
+  assert.equal(p.find(x => x.id === 'general').online, 40)
+  assert.ok(!p.some(x => x.state === 'deleted'))
+  p = await projects('to=2020-03-09')
+  assert.deepEqual(p.filter(x => x.online).map(x => [x.id, x.name, x.online, x.state]), [['999999', '100% محذوف', 70, 'deleted']])
 })
 
 test('settings, upload, accounts, password', async () => {
