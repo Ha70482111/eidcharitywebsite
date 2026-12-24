@@ -133,8 +133,9 @@ function pay_items($raw, $total, $category)
             $n = jparse($rows[0]['content'])['name'] ?? [];
             $name = is_array($n) ? (($n['ar'] ?? '') ?: ($n['en'] ?? '')) : (string)$n;
         } else {
-            $cat = trim(strpos($id, 'general:') === 0 ? substr($id, 8) : $category);
-            $name = 'تبرع عام' . ($cat !== '' ? ' - ' . $cat : '');
+            // for a cart, $category lists the names of all its lines, so it describes a general donation only when that is the one line
+            $cat = trim(strpos($id, 'general:') === 0 ? substr($id, 8) : (count($raw) === 1 ? $category : ''));
+            $name = 'تبرع عام' . (!in_array($cat, ['', 'تبرع عام', 'General donation'], true) ? ' - ' . $cat : '');
             $id = 'general';
         }
         $out[] = ['id' => $id, 'name' => str($name, 200), 'amount' => pay_money($cents)];

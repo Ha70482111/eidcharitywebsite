@@ -46,12 +46,12 @@ const settings = {
   newsletter_placeholder: b('بريدك الإلكتروني', 'Your email address'),
   newsletter_button: b('اشترك', 'Subscribe'),
   follow_us: b('تابعونا على', 'Follow us'),
-  phone: '+974 4000 0000',
-  email: 'info@eid-charity.qa',
+  phone: '+974 4040 5555',
+  email: 'info@eidcharity.net',
   address: b('الدوحة، دولة قطر', 'Doha, State of Qatar'),
   license: b(
-    'مرخصة من وزارة التنمية الاجتماعية والأسرة — دولة قطر | رقم الترخيص: 001/2010',
-    'Licensed by Ministry of Social Development & Family — Qatar | License No: 001/2010'
+    'مرخصة من هيئة تنظيم الأعمال الخيرية — دولة قطر | رقم قيد المنشأة: 00005903',
+    'Licensed by the Regulatory Authority for Charitable Activities — Qatar | Establishment Registration No: 00005903'
   ),
   copyright: b('© 2026 مؤسسة عيد الخيرية. جميع الحقوق محفوظة.', '© 2026 Eid Charity. All rights reserved.'),
   footer_columns: [
@@ -133,7 +133,7 @@ const sections = [
       other_amount: b('مبلغ آخر', 'Other Amount'),
       donate_button: b('تبرع الآن', 'Donate Now'),
       donate_action_url: '',
-      secure_note: b('دفع آمن — مرخص من وزارة التنمية الاجتماعية والأسرة', 'Secure payment — Licensed by Ministry of Social Development & Family'),
+      secure_note: b('دفع آمن — مرخص من هيئة تنظيم الأعمال الخيرية', 'Secure payment — Licensed by the Regulatory Authority for Charitable Activities'),
       slide_seconds: 8,
     },
     items: [
