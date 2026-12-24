@@ -30,6 +30,7 @@ Dynamic charity website with an admin dashboard. Owner communicates in Egyptian 
 - Never remove or rename existing JSON content keys without migrating data; the live database already has content.
 - Keep API responses and routes backward compatible with the deployed admin.
 - Accessibility: gold text on light backgrounds uses `GT` (#7E6124); gold on dark backgrounds uses `G` (#B69D67); keep 44px touch targets and visible focus.
+- Receipt e-mails go out through `php/api/mailer.php`: the mailbox in `api/smtp.php` on the server (copy of `smtp.sample.php`, never in git), or PHP `mail()` without it.
 
 ## Brand identity
 - Source: brand guide PDF ("identty eid charity ENG.pdf"). Palette: Maroon #8A0047, Old Gold #9B782D, White; text navy #003049.

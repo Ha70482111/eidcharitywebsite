@@ -334,7 +334,7 @@ route('GET', '/api/admin/donations', function () {
     $c = pay_config();
     $sum = q("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS t FROM donations WHERE status = 'paid' AND is_test = 0")[0];
     return ['donations' => array_map('donation_row', q('SELECT * FROM donations ORDER BY id DESC LIMIT 2000')),
-        'receipt' => (object)receipt_settings(), 'paid_count' => (int)$sum['n'], 'paid_total' => (float)$sum['t'],
+        'receipt' => (object)receipt_settings(), 'mailbox' => ['state' => smtp_config()['state'], 'user' => smtp_config()['user'] ?? ''], 'paid_count' => (int)$sum['n'], 'paid_total' => (float)$sum['t'],
         'gateway' => ['state' => $c['state'], 'mode' => $c['mode'], 'missing' => $c['missing']]]; // never the keys themselves
 });
 // Before an Excel file: asks SkipCash for the details of finished payments that have none yet, a few at a time, newest
