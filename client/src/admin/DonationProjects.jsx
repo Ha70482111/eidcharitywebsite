@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { get } from './api.js'
 import { useToast } from './ui.jsx'
 import { placeholderFor } from '../site/placeholder.jsx'
-import { num, money, percent, qatarTime, query, downloadCsv } from './donationTools.js'
+import { num, money, percent, qatarTime, query } from './donationTools.js'
+import { downloadXlsx } from './xlsx.js'
 
 const STATES = { active: ['ظاهر', '#1F7A4D'], hidden: ['مخفي', '#6A6560'], deleted: ['محذوف من الموقع', '#A32020'] }
 const SORTS = {
@@ -27,10 +28,10 @@ export default function DonationProjects({ range, test, reload, onPayments }) {
   const rows = list.filter(p => (!state || p.state === state) && `${p.name} ${p.category}`.includes(text.trim()))
   if (SORTS[sort][1]) rows.sort(SORTS[sort][1])
   const total = k => rows.reduce((n, p) => n + p[k], 0)
-  const exportCsv = () => downloadCsv('تقرير المشاريع', [
+  const exportXlsx = () => downloadXlsx('تقرير المشاريع', [
     ['المشروع', 'التصنيف', 'الحالة', 'المستهدف (ر.ق)', 'المجموع المكتوب في الموقع (ر.ق)', 'نسبة الإنجاز', 'المدفوع أونلاين في الفترة (ر.ق)', 'عدد التبرعات', 'آخر تبرع'],
     ...rows.map(p => [p.name, p.category, STATES[p.state]?.[0], p.target, p.raised, p.target ? percent(p.raised, p.target) : '', p.online, p.count, qatarTime(p.last_at)]),
-  ])
+  ], { money: [3, 4, 6] })
   return (
     <>
       <div className="ad-card dr-filters">
@@ -43,7 +44,7 @@ export default function DonationProjects({ range, test, reload, onPayments }) {
         <label className="ad-label">الترتيب
           <select className="ad-input" value={sort} onChange={e => setSort(e.target.value)}>{Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
         </label>
-        <div className="ad-page-actions"><button type="button" className="ad-btn ad-btn-light" disabled={!rows.length} onClick={exportCsv}>تحميل Excel (CSV)</button></div>
+        <div className="ad-page-actions"><button type="button" className="ad-btn ad-btn-light" disabled={!rows.length} onClick={exportXlsx}>تحميل Excel</button></div>
       </div>
       <p className="ad-help">«المجموع في الموقع» هو الرقم المكتوب في بطاقة المشروع، ونسبة الإنجاز محسوبة منه زي ما الزوار بيشوفوها. «مدفوع أونلاين» هو اللي اتدفع فعلًا من الموقع في الفترة المختارة، ومش بيتجمع على الرقم الأول تلقائيًا.</p>
       <div className="ad-card dr-table-card">

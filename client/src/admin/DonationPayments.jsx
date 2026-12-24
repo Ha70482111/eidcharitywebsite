@@ -1,9 +1,16 @@
 import { Fragment, useEffect, useState } from 'react'
 import { get, post } from './api.js'
 import { useToast } from './ui.jsx'
-import { STATUS, num, money, qatarTime, query, downloadCsv } from './donationTools.js'
+import { STATUS, num, money, qatarTime, query } from './donationTools.js'
+import { downloadXlsx } from './xlsx.js'
 
 // Every payment try, with search and filters. The cards choose the status.
+// The export has the same columns, order and words as the foundation's other donation system, then two of this site's own.
+const EXPORT_HEAD = ['#', 'رقم الفاتورة', 'رقم العملية', 'المتبرع', 'الهاتف', 'المبلغ (ر.ق)', 'تفاصيل التبرع', 'البوابة', 'معرّف الدفع (PaymentId)', 'نوع البطاقة (CardType)', 'الشبكة (Scheme)',
+  'مرجع البطاقة (VisaId)', 'تاريخ الإتمام (FinishedDate)', 'رمز السبب (ReasonCode)', 'المصدر', 'الحالة', 'التاريخ', 'البريد', 'إهداء إلى']
+const EXPORT_STATUS = { paid: 'ناجحة', failed: 'فاشلة', canceled: 'ملغية', pending: 'قيد المعالجة', refunded: 'مستردة', review: 'تحتاج مراجعة' }
+const exportRow = d => [d.id, d.receipt_no || '—', d.ref, d.name, d.phone, d.amount, d.items.map(i => `${i.name} (${num(i.amount, 2)} ر.ق)`).join(' + '), 'skipcash', d.payment_id || '—', d.card_type || '—', d.scheme || '—',
+  d.visa_id || '—', qatarTime(d.finished_at, true) || '—', d.reason || '—', 'موقع', EXPORT_STATUS[d.status] || d.status, qatarTime(d.created_at), d.email, d.gift?.to]
 const itemsText = d => d.items.map(i => `${i.name} (${i.amount})`).join(' + ')
 const ICONS = {
   all: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" />,
@@ -22,6 +29,7 @@ export default function DonationPayments({ range, test, reload, filters, setFilt
   const [open, setOpen] = useState(null)
   const [busy, setBusy] = useState(null)
   const [again, setAgain] = useState(0)
+  const [progress, setProgress] = useState('')
   const base = { ...range, test: test && 1, q: filters.q, status: filters.status, project: filters.project }
   const qs = query({ ...base, page: filters.page })
   const set = patch => setFilters(f => ({ ...f, page: 1, ...patch }))
@@ -58,16 +66,30 @@ export default function DonationPayments({ range, test, reload, filters, setFilt
       setAgain(x => x + 1)
     } catch (e) { toast(e.message, 'error') } finally { setBusy(null) }
   }
-  const exportCsv = async () => {
-    setBusy('csv')
+  const exportXlsx = async () => {
+    setBusy('xlsx')
     try {
+      const complete = await fillDetails()
       const all = await get(`/api/admin/donations/list?${query({ ...base, all: 1 })}`)
-      downloadCsv('عمليات الدفع', [
-        ['التاريخ (بتوقيت قطر)', 'وقت الدفع', 'الحالة', 'المبلغ (ر.ق)', 'الاسم', 'الجوال', 'البريد', 'المشاريع', 'إهداء إلى', 'وسيلة الدفع', 'رقم سند القبض', 'الرقم المرجعي', 'رقم SkipCash', 'رقم Visa', 'تجريبي'],
-        ...all.donations.map(d => [qatarTime(d.created_at), qatarTime(d.paid_at), STATUS[d.status]?.[0] || d.status, d.amount, d.name, d.phone, d.email, itemsText(d), d.gift?.to, d.card_type, d.receipt_no, d.ref, d.payment_id, d.visa_id, d.is_test ? 'نعم' : '']),
-      ])
+      const day = qatarTime(new Date().toISOString()).replace(' ', '_').replace(':', '-')
+      downloadXlsx(`عمليات الدفع${test ? ' (تجريبية)' : ''} ${day}`, [EXPORT_HEAD, ...all.donations.map(exportRow)], { sheet: 'عمليات الدفع', money: [5] })
       if (all.total > all.donations.length) toast(`الملف فيه أحدث ${num(all.donations.length)} عملية بس. قلّل الفترة عشان تنزّل الباقي.`, 'error')
-    } catch (e) { toast(e.message, 'error') } finally { setBusy(null) }
+      else if (!complete) toast('الملف نزل، بس تفاصيل بطاقات بعض العمليات لسه ناقصة من SkipCash. نزّله تاني كمان شوية عشان تكمل.', 'error')
+    } catch (e) { toast(e.message, 'error') } finally { setBusy(null); setProgress('') }
+  }
+  // Older payments have no network, finish time or reason saved: SkipCash is asked once for each. At most a minute per file.
+  const fillDetails = async () => {
+    const until = Date.now() + 60000
+    let before = 0
+    let failed = 0
+    for (;;) {
+      const r = await post('/api/admin/donations/fill', { before, test })
+      failed += r.failed
+      if (!r.left && !r.stopped) return failed === 0
+      if (r.stopped || Date.now() > until) return false
+      before = r.before
+      setProgress(`باقي ${num(r.left)} عملية…`)
+    }
   }
 
   const filtered = filters.q || filters.status || filters.project
@@ -104,7 +126,7 @@ export default function DonationPayments({ range, test, reload, filters, setFilt
         <div className="ad-page-actions">
           <button className="ad-btn ad-btn-primary">بحث</button>
           {filtered && <button type="button" className="ad-btn ad-btn-light" onClick={() => { setText(''); set({ q: '', status: '', project: '' }) }}>مسح الفلاتر</button>}
-          <button type="button" className="ad-btn ad-btn-light" disabled={!data.total || busy === 'csv'} onClick={exportCsv}>{busy === 'csv' ? 'لحظة…' : 'تحميل Excel (CSV)'}</button>
+          <button type="button" className="ad-btn ad-btn-light" disabled={!data.total || busy === 'xlsx'} onClick={exportXlsx}>{busy === 'xlsx' ? progress || 'لحظة…' : 'تحميل Excel'}</button>
         </div>
       </form>
 
@@ -155,7 +177,7 @@ export default function DonationPayments({ range, test, reload, filters, setFilt
 
 function Details({ d, busy, onCheck, onReceipt }) {
   const rows = [['المشاريع', itemsText(d)], ['البريد', d.email], ['إهداء', d.gift && [d.gift.occasion, `من ${d.gift.from} إلى ${d.gift.to}`, d.gift.phone, d.gift.message].filter(Boolean).join('\n')],
-    ['وقت المحاولة', qatarTime(d.created_at)], ['وقت الدفع', qatarTime(d.paid_at)], ['وسيلة الدفع', d.card_type], ['السند اتبعت بالإيميل', qatarTime(d.receipt_mailed_at)],
+    ['وقت المحاولة', qatarTime(d.created_at)], ['وقت الدفع', qatarTime(d.paid_at)], ['وسيلة الدفع', d.card_type], ['الشبكة', d.scheme], ['رد البنك', d.reason], ['السند اتبعت بالإيميل', qatarTime(d.receipt_mailed_at)],
     ['الرقم المرجعي', d.ref], ['رقم SkipCash', d.payment_id], ['رقم Visa', d.visa_id]].filter(r => r[1])
   return (
     <div className="dr-details">

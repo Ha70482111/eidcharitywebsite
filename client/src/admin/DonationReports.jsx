@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { get } from './api.js'
 import { useToast } from './ui.jsx'
 import { Columns, Bars, DataTable } from './charts.jsx'
-import { STATUS, WEEKDAYS, num, money, compact, percent, dayName, qatarTime, query, downloadCsv } from './donationTools.js'
+import { STATUS, WEEKDAYS, num, money, compact, percent, dayName, qatarTime, query } from './donationTools.js'
+import { downloadXlsx } from './xlsx.js'
 
 const TYPES = { project: 'مشاريع محددة', general: 'تبرع عام', gift: 'هدايا (أغلى هدية)' }
 const SIZES = { 0: 'أقل من 50', 50: 'من 50 لأقل من 100', 100: 'من 100 لأقل من 500', 500: 'من 500 لأقل من 1,000', 1000: 'من 1,000 لأقل من 5,000', 5000: '5,000 أو أكثر' }
@@ -56,7 +57,8 @@ export default function DonationReports({ range, test, reload, onLoaded, onPayme
   const timeName = k => dayName(k)
   const best = r.series.reduce((a, b) => (b.amount > (a?.amount || 0) ? b : a), null)
 
-  const exportCsv = () => downloadCsv(`تقرير التبرعات ${r.from} - ${r.to}`, [
+  const exportXlsx = () => {
+    const rows = [
     ['تقرير التبرعات', `من ${r.from} إلى ${r.to}`, test ? 'عمليات تجريبية' : ''], [],
     ['إجمالي المحصّل (ر.ق)', r.amount], ['عدد التبرعات', r.count], ['متوسط التبرع (ر.ق)', r.count ? Number((r.amount / r.count).toFixed(2)) : 0], ['أكبر تبرع (ر.ق)', r.max],
     ['عدد المتبرعين', r.donors], ['متبرعون تبرعوا أكثر من مرة', r.repeat_donors], ['نسبة إتمام الدفع', percent(finished, tries)], [],
@@ -69,7 +71,10 @@ export default function DonationReports({ range, test, reload, onLoaded, onPayme
     ['يوم الأسبوع', 'عدد التبرعات', 'المبلغ (ر.ق)'], ...r.weekdays.map(x => [WEEKDAYS[x.key], x.count, x.amount]), [],
     ['الساعة (بتوقيت قطر)', 'عدد التبرعات', 'المبلغ (ر.ق)'], ...r.hours.map(x => [hourName(Number(x.key)), x.count, x.amount]), [],
     ['أكبر المتبرعين', 'الجوال', 'عدد التبرعات', 'المبلغ (ر.ق)', 'آخر تبرع'], ...r.top_donors.map(d => [d.name, d.phone, d.count, d.amount, qatarTime(d.last_at)]),
-  ])
+    ]
+    // a heading is the row after an empty one
+    downloadXlsx(`تقرير التبرعات ${r.from} - ${r.to}`, rows, { sheet: 'تقرير التبرعات', table: false, heads: rows.map((_, i) => i).filter(i => i === 0 || (i > 8 && !rows[i - 1].length)) })
+  }
 
   return (
     <div className="dr-report" aria-busy={busy} style={{ opacity: busy ? 0.55 : 1 }}>
@@ -81,7 +86,7 @@ export default function DonationReports({ range, test, reload, onLoaded, onPayme
         <p className="dr-period">من <b>{dayName(r.from)}</b> إلى <b>{dayName(r.to)}</b>{r.prev && <span> · المقارنة بالفترة من {dayName(r.prev.from)} إلى {dayName(r.prev.to)}</span>}</p>
         <div className="ad-page-actions dr-no-print">
           <button type="button" className="ad-btn ad-btn-light" onClick={() => window.print()}>طباعة أو حفظ PDF</button>
-          <button type="button" className="ad-btn ad-btn-primary" onClick={exportCsv}>تحميل Excel (CSV)</button>
+          <button type="button" className="ad-btn ad-btn-primary" onClick={exportXlsx}>تحميل Excel</button>
         </div>
       </div>
 

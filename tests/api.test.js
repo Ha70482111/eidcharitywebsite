@@ -767,6 +767,65 @@ test('donation receipts', async () => {
   fs.rmSync(file)
 })
 
+test('SkipCash details for the Excel file', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  const fill = async body => (await call('POST', '/api/admin/donations/fill', body)).data
+  const row = async ref => (await call('GET', `/api/admin/donations/list?q=${ref}`)).data.donations[0]
+  const start = async () => {
+    const r = await call('POST', '/api/pay', { first_name: 'منى', last_name: 'علي', phone: '55551234', amount: 30 }, null)
+    assert.equal(r.status, 200)
+    return { ref: r.data.ref, id: r.data.pay_url.split('/').pop() }
+  }
+  const hook = (p, StatusId) => {
+    const b = { PaymentId: p.id, Amount: '30.00', StatusId, TransactionId: p.ref, VisaId: 'SC1', CardType: 'Apple Pay' }
+    const sig = crypto.createHmac('sha256', 'hook-1').update(['PaymentId', 'Amount', 'StatusId', 'TransactionId', 'VisaId'].map(k => `${k}=${b[k]}`).join(',')).digest('base64')
+    return fetch(base + '/api/pay/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: sig }, body: JSON.stringify(b) })
+  }
+  assert.equal((await call('POST', '/api/admin/donations/fill', {}, null)).status, 401)
+  assert.deepEqual((await fill({})).left, 0, 'nothing to ask while the gateway is off')
+  config('live')
+  const p = await start()
+  await hook(p, 2) // the webhook has no network, finish time or reason
+  let d = await row(p.ref)
+  assert.deepEqual([d.card_type, d.visa_id, d.scheme, d.reason, d.finished_at], ['Apple Pay', 'SC1', '', '', d.paid_at])
+
+  // SkipCash's answer may come without a time zone, in Qatar time; what identifies the donor or the card is not kept
+  const qatar = new Date(Date.now() + 3 * 3600e3 + 60e3).toISOString().slice(0, 19)
+  Object.assign(skipcash.payments[p.id], { statusId: 2, scheme: 'VISA', ReasonCode: '00', reasonDescription: 'Approved', finishedDate: qatar, cardNubmer: '411111', firstName: 'منى' })
+  const failed = await start()
+  Object.assign(skipcash.payments[failed.id], { statusId: 4, cardType: 'Debit Card', visaId: 'SC2', reasonCode: '05 - Do not honor', finishedDate: new Date().toISOString() })
+  await hook(failed, 4)
+  await fill({ test: true })
+  assert.equal((await row(p.ref)).scheme, '', 'the live gateway is not asked about test payments')
+  let r = await fill({})
+  assert.equal(typeof r.left, 'number')
+  d = await row(p.ref)
+  assert.deepEqual([d.scheme, d.reason, d.status], ['VISA', '00 - Approved', 'paid'])
+  assert.equal(d.finished_at.slice(0, 16), new Date(Date.parse(qatar + 'Z') - 3 * 3600e3).toISOString().slice(0, 16))
+  d = await row(failed.ref)
+  assert.deepEqual([d.card_type, d.visa_id, d.reason, d.status], ['Debit Card', 'SC2', '05 - Do not honor', 'failed'])
+  const raw = spawnSync('php', ['-r', "echo (new PDO('sqlite:' . $argv[1]))->query(\"SELECT GROUP_CONCAT(gateway) FROM donations\")->fetchColumn();", path.join(tmp, 'db.sqlite')]).stdout.toString()
+  assert.ok(raw.includes('VISA') && !/411111|منى|payUrl/.test(raw))
+
+  // a later success replaces what was kept about the failed try
+  await hook(failed, 2)
+  d = await row(failed.ref)
+  assert.deepEqual([d.status, d.card_type, d.reason], ['paid', 'Apple Pay', ''])
+  // SkipCash down: it stops after three failures and nothing is lost
+  await fill({ before: r.before })
+  for (let i = 0; i < 3; i++) await hook(await start(), 2)
+  skipcash.down = true
+  r = await fill({})
+  assert.deepEqual([r.failed, r.stopped], [3, true])
+  skipcash.down = false
+  // the browser's loop ends
+  let before = 0
+  for (let i = 0; ; i++) { r = await fill({ before }); before = r.before; if (!r.left) break; assert.ok(i < 20) }
+  assert.equal(r.stopped, false)
+  fs.rmSync(file)
+})
+
 test('donation reports', async () => {
   // old dates keep these rows apart from the payments of the previous tests
   const [a, b] = (await call('GET', '/api/donations', undefined, null)).data.donations[0].items
