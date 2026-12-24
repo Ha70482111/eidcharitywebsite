@@ -86,6 +86,7 @@ function eid_ddl($dialect)
         'section_items' => "id $pk, section_id INT NOT NULL, sort_order INT NOT NULL DEFAULT 0, is_visible TINYINT NOT NULL DEFAULT 1, content LONGTEXT NULL",
         'login_attempts' => "id $pk, ip VARCHAR(64) NOT NULL, attempted_at INT NOT NULL",
         'form_entries' => "id $pk, section_id INT NOT NULL, form_name VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', is_read TINYINT NOT NULL DEFAULT 0, ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
+        'donations' => "id $pk, ref VARCHAR(40) NOT NULL UNIQUE, payment_id VARCHAR(40) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'pending', is_test TINYINT NOT NULL DEFAULT 0, amount DECIMAL(12,2) NOT NULL, name VARCHAR(130) NOT NULL DEFAULT '', phone VARCHAR(20) NOT NULL DEFAULT '', email VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', paid_at VARCHAR(30) NULL, visa_id VARCHAR(64) NOT NULL DEFAULT '', card_type VARCHAR(40) NOT NULL DEFAULT '', ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
     ];
     $out = [];
     foreach ($tables as $name => $cols) $out[] = "CREATE TABLE IF NOT EXISTS $name ($cols)$tail";

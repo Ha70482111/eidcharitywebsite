@@ -5,6 +5,7 @@ dist/
 .DS_Store
 client/public/logo.jpg
 php/api/config.php
+php/api/skipcash.php
 php/uploads/*
 !php/uploads/.htaccess
 !php/uploads/.gitkeep
