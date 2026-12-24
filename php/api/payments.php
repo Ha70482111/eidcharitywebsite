@@ -162,8 +162,9 @@ function pay_apply(array $d, $statusId, $amount, $paymentId, $visaId, $card)
         $new = 'review';
     }
     if ($new === 'paid' || $new === 'review') {
-        q("UPDATE donations SET status = ?, paid_at = ?, payment_id = ?, visa_id = ?, card_type = ? WHERE id = ? AND status NOT IN ('paid', 'refunded', 'review')",
+        $r = q("UPDATE donations SET status = ?, paid_at = ?, payment_id = ?, visa_id = ?, card_type = ? WHERE id = ? AND status NOT IN ('paid', 'refunded', 'review')",
             [$new, gmdate('c'), str($paymentId, 40), str($visaId, 64), str($card, 40), (int)$d['id']]);
+        if ($new === 'paid' && $r['affectedRows'] === 1) receipt_on_paid($d['id']); // only the first notice of a payment gets here
     } elseif ($new === 'refunded') {
         q("UPDATE donations SET status = 'refunded' WHERE id = ?", [(int)$d['id']]);
     } else {
@@ -252,9 +253,14 @@ route('GET', '/api/pay/status', function () {
         }
     }
     if (!$d) throw new HttpError(404, 'عملية التبرع غير موجودة');
+    if ($d['status'] === 'paid' && $d['receipt_no'] === null) { // paid before receipts existed
+        receipts_issue_missing();
+        $d = donation_by('ref', $d['ref']);
+    }
     $c = jparse($d['content']);
     return ['ref' => $d['ref'], 'status' => $d['status'] === 'review' ? 'pending' : $d['status'], 'test' => (bool)(int)$d['is_test'],
-        'amount' => (float)$d['amount'], 'items' => $c['items'] ?? [], 'gift_card' => $c['gift']['card'] ?? ''];
+        'amount' => (float)$d['amount'], 'items' => $c['items'] ?? [], 'receipt_no' => $d['status'] === 'paid' ? $d['receipt_no'] : null,
+        'paid_at' => $d['paid_at'], 'receipt_mailed' => $d['receipt_mailed_at'] !== null, 'gift_card' => $c['gift']['card'] ?? ''];
 });
 
 // SkipCash calls this when a payment finishes; anything but 200 makes it try again later.
@@ -277,13 +283,14 @@ function donation_row($r)
     return ['id' => (int)$r['id'], 'ref' => $r['ref'], 'status' => $r['status'], 'is_test' => (bool)(int)$r['is_test'], 'amount' => (float)$r['amount'],
         'name' => $r['name'], 'phone' => $r['phone'], 'email' => $r['email'], 'created_at' => $r['created_at'], 'paid_at' => $r['paid_at'],
         'payment_id' => $r['payment_id'], 'visa_id' => $r['visa_id'], 'card_type' => $r['card_type'],
-        'items' => $c['items'] ?? [], 'gift' => $c['gift'] ?? null];
+        'items' => $c['items'] ?? [], 'gift' => $c['gift'] ?? null, 'receipt_no' => $r['receipt_no'], 'receipt_mailed_at' => $r['receipt_mailed_at']];
 }
 route('GET', '/api/admin/donations', function () {
+    receipts_issue_missing();
     $c = pay_config();
     $sum = q("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS t FROM donations WHERE status = 'paid' AND is_test = 0")[0];
     return ['donations' => array_map('donation_row', q('SELECT * FROM donations ORDER BY id DESC LIMIT 2000')),
-        'paid_count' => (int)$sum['n'], 'paid_total' => (float)$sum['t'],
+        'receipt' => (object)receipt_settings(), 'paid_count' => (int)$sum['n'], 'paid_total' => (float)$sum['t'],
         'gateway' => ['state' => $c['state'], 'mode' => $c['mode'], 'missing' => $c['missing']]]; // never the keys themselves
 });
 route('POST', '/api/admin/donations/:id/check', function ($ctx) {

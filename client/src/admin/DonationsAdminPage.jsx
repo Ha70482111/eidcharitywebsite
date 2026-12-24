@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { get, post } from './api.js'
+import { get, post, put } from './api.js'
 import { useToast, PageHead } from './ui.jsx'
+import { FieldList } from './fields.jsx'
+import { RECEIPT_FIELDS } from '../shared/sectionTypes.js'
 
 // Donations paid (or tried) through SkipCash, newest first, and the state of the gateway's settings file.
 const STATUS = {
@@ -15,8 +17,8 @@ const itemsText = d => d.items.map(i => `${i.name} (${i.amount})`).join(' + ')
 function downloadCsv(list) {
   // a leading = + - @ would run as a formula in Excel
   const cell = v => { const s = String(v ?? ''); return `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"` }
-  const rows = [['التاريخ', 'الحالة', 'المبلغ (QAR)', 'الاسم', 'الجوال', 'البريد', 'المشاريع', 'إهداء إلى', 'الرقم المرجعي', 'رقم SkipCash', 'رقم Visa', 'تجريبي'],
-    ...list.map(d => [when(d.created_at), STATUS[d.status]?.[0] || d.status, d.amount, d.name, d.phone, d.email, itemsText(d), d.gift?.to, d.ref, d.payment_id, d.visa_id, d.is_test ? 'نعم' : ''])]
+  const rows = [['التاريخ', 'الحالة', 'المبلغ (QAR)', 'الاسم', 'الجوال', 'البريد', 'المشاريع', 'إهداء إلى', 'رقم سند القبض', 'الرقم المرجعي', 'رقم SkipCash', 'رقم Visa', 'تجريبي'],
+    ...list.map(d => [when(d.created_at), STATUS[d.status]?.[0] || d.status, d.amount, d.name, d.phone, d.email, itemsText(d), d.gift?.to, d.receipt_no, d.ref, d.payment_id, d.visa_id, d.is_test ? 'نعم' : ''])]
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
   a.download = 'التبرعات.csv'
@@ -49,6 +51,26 @@ function Gateway({ g }) {
   )
 }
 
+// Signature, stamp and e-mail addresses of the receipts (سندات القبض).
+function ReceiptSettings({ value, onSaved }) {
+  const toast = useToast()
+  const [draft, setDraft] = useState(value)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { onSaved(await put('/api/admin/receipt-settings', draft)); toast('تم حفظ إعدادات السند') }
+    catch (e) { toast(e.message, 'error') } finally { setBusy(false) }
+  }
+  return (
+    <details className="ad-card">
+      <summary style={{ cursor: 'pointer', fontWeight: 700, minHeight: 28 }}>إعدادات سند القبض (التوقيع والختم والإيميل)</summary>
+      <p className="ad-help">كل تبرع مدفوع بياخد رقم سند متسلسل لوحده. اسم المؤسسة والهاتف والعنوان ونص الترخيص بييجوا من «الإعدادات العامة».</p>
+      <FieldList fields={RECEIPT_FIELDS} value={draft} onChange={setDraft} />
+      <button type="button" className="ad-btn ad-btn-primary" style={{ marginTop: 14 }} disabled={busy} onClick={save}>{busy ? 'جارِ الحفظ…' : 'حفظ إعدادات السند'}</button>
+    </details>
+  )
+}
+
 export default function DonationsAdminPage() {
   const toast = useToast()
   const [data, setData] = useState(null)
@@ -70,6 +92,17 @@ export default function DonationsAdminPage() {
     } catch (e) { toast(e.message, 'error') } finally { setBusy(null) }
   }
 
+  const sendReceipt = async d => {
+    const email = window.prompt('ابعت سند القبض على الإيميل ده:', d.email || '')
+    if (!email?.trim()) return
+    setBusy(d.id)
+    try {
+      await post(`/api/admin/donations/${d.id}/receipt`, { email: email.trim() })
+      toast('تم إرسال سند القبض')
+      await load()
+    } catch (e) { toast(e.message, 'error') } finally { setBusy(null) }
+  }
+
   return (
     <>
       <PageHead title="التبرعات والدفع">
@@ -77,6 +110,7 @@ export default function DonationsAdminPage() {
         <button type="button" className="ad-btn ad-btn-primary" disabled={!list.length} onClick={() => downloadCsv(list)}>تحميل Excel (CSV)</button>
       </PageHead>
       <Gateway g={data.gateway} />
+      <ReceiptSettings value={data.receipt || {}} onSaved={receipt => setData(x => ({ ...x, receipt }))} />
 
       <div className="ad-card" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <div>إجمالي المدفوع: <strong>{money(data.paid_total)}</strong> من {data.paid_count} تبرع</div>
@@ -94,7 +128,7 @@ export default function DonationsAdminPage() {
         {list.map(d => {
           const [label, color] = STATUS[d.status] || [d.status, '#6A6560']
           const rows = [['المشاريع', itemsText(d)], ['الجوال', d.phone], ['البريد', d.email], ['إهداء', d.gift && [d.gift.occasion, `من ${d.gift.from} إلى ${d.gift.to}`, d.gift.phone, d.gift.message].filter(Boolean).join('\n')],
-            ['وقت الدفع', d.paid_at && when(d.paid_at)], ['طريقة الدفع', d.card_type], ['الرقم المرجعي', d.ref], ['رقم SkipCash', d.payment_id], ['رقم Visa', d.visa_id]].filter(r => r[1])
+            ['وقت الدفع', d.paid_at && when(d.paid_at)], ['طريقة الدفع', d.card_type], ['رقم سند القبض', d.receipt_no], ['السند اتبعت بالإيميل', d.receipt_mailed_at && when(d.receipt_mailed_at)], ['الرقم المرجعي', d.ref], ['رقم SkipCash', d.payment_id], ['رقم Visa', d.visa_id]].filter(r => r[1])
           return (
             <div key={d.id} className="ad-card" style={{ padding: 0, margin: 0 }}>
               <button type="button" onClick={() => setOpen(open === d.id ? null : d.id)} aria-expanded={open === d.id}
@@ -102,6 +136,7 @@ export default function DonationsAdminPage() {
                 <strong style={{ flex: '1 1 180px' }}>{d.name}</strong>
                 <strong>{money(d.amount)}</strong>
                 <span style={{ color, fontWeight: 700, fontSize: 14 }}>{label}{d.is_test && ' (تجريبي)'}</span>
+                {d.receipt_no && <span className="ad-help" dir="ltr" style={{ margin: 0 }}>{d.receipt_no}</span>}
                 <span className="ad-help" style={{ margin: 0 }}>{when(d.created_at)}</span>
               </button>
               {open === d.id && (
@@ -115,6 +150,10 @@ export default function DonationsAdminPage() {
                       </div>
                     ))}
                   </dl>
+                  {d.receipt_no && ['paid', 'refunded'].includes(d.status) && <>
+                    <a className="ad-btn ad-btn-primary" href={`/pay/receipt?ref=${d.ref}`} target="_blank" rel="noopener">افتح سند القبض واطبعه</a>{' '}
+                    <button type="button" className="ad-btn ad-btn-light" disabled={busy === d.id} onClick={() => sendReceipt(d)}>{busy === d.id ? 'لحظة…' : 'ابعت السند بالإيميل'}</button>
+                  </>}
                   {['pending', 'failed', 'canceled'].includes(d.status) && d.payment_id &&
                     <button type="button" className="ad-btn ad-btn-light" disabled={busy === d.id} onClick={() => check(d)}>{busy === d.id ? 'لحظة…' : 'اسأل SkipCash عن الحالة'}</button>}
                 </div>
