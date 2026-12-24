@@ -52,7 +52,13 @@ function Gateway({ g }) {
 }
 
 // Signature, stamp and e-mail addresses of the receipts (سندات القبض).
-function ReceiptSettings({ value, onSaved }) {
+const MAILBOX = {
+  missing: 'السندات بتتبعت من السيرفر مباشرة، وده ممكن يوصلها للـ Spam. الأفضل تتبعت من صندوق بريد حقيقي: انسخ الملف api/smtp.sample.php باسم smtp.php واكتب فيه بيانات الصندوق.',
+  broken: 'ملف api/smtp.php فيه غلطة في الكتابة. انسخ الملف النموذجي من جديد واكتب البيانات بين علامتي التنصيص.',
+  incomplete: 'ملف api/smtp.php ناقص بيانات: راجع host وuser وpassword.',
+}
+
+function ReceiptSettings({ value, mailbox, onSaved }) {
   const toast = useToast()
   const [draft, setDraft] = useState(value)
   const [busy, setBusy] = useState(false)
@@ -65,6 +71,7 @@ function ReceiptSettings({ value, onSaved }) {
     <details className="ad-card">
       <summary style={{ cursor: 'pointer', fontWeight: 700, minHeight: 28 }}>إعدادات سند القبض (التوقيع والختم والإيميل)</summary>
       <p className="ad-help">كل تبرع مدفوع بياخد رقم سند متسلسل لوحده. اسم المؤسسة والهاتف والعنوان ونص الترخيص بييجوا من «الإعدادات العامة».</p>
+      <p className={!mailbox || mailbox.state === 'missing' || mailbox.state === 'ready' ? 'ad-help' : 'ad-error'}>{mailbox?.state === 'ready' ? <>السندات بتتبعت من صندوق البريد <bdi dir="ltr">{mailbox.user}</bdi>.</> : MAILBOX[mailbox?.state]}</p>
       <FieldList fields={RECEIPT_FIELDS} value={draft} onChange={setDraft} />
       <button type="button" className="ad-btn ad-btn-primary" style={{ marginTop: 14 }} disabled={busy} onClick={save}>{busy ? 'جارِ الحفظ…' : 'حفظ إعدادات السند'}</button>
     </details>
@@ -110,7 +117,7 @@ export default function DonationsAdminPage() {
         <button type="button" className="ad-btn ad-btn-primary" disabled={!list.length} onClick={() => downloadCsv(list)}>تحميل Excel (CSV)</button>
       </PageHead>
       <Gateway g={data.gateway} />
-      <ReceiptSettings value={data.receipt || {}} onSaved={receipt => setData(x => ({ ...x, receipt }))} />
+      <ReceiptSettings value={data.receipt || {}} mailbox={data.mailbox} onSaved={receipt => setData(x => ({ ...x, receipt }))} />
 
       <div className="ad-card" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <div>إجمالي المدفوع: <strong>{money(data.paid_total)}</strong> من {data.paid_count} تبرع</div>

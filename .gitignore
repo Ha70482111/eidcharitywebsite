@@ -6,6 +6,7 @@ dist/
 client/public/logo.jpg
 php/api/config.php
 php/api/skipcash.php
+php/api/smtp.php
 php/uploads/*
 !php/uploads/.htaccess
 !php/uploads/.gitkeep

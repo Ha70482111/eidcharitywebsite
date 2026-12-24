@@ -7,6 +7,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
+const net = require('node:net')
+const readline = require('node:readline')
 const crypto = require('node:crypto')
 
 const ROOT = path.join(__dirname, '..')
@@ -49,12 +51,12 @@ test.before(async () => {
   fs.cpSync(path.join(ROOT, 'php'), docroot, { recursive: true })
   fs.writeFileSync(path.join(docroot, 'index.html'), '<!doctype html><title>app</title>')
   // stands in for the mail server: keeps every message, or refuses them while the file mail-down exists
-  fs.writeFileSync(path.join(tmp, 'sendmail.sh'), `#!/bin/sh\n[ -e '${tmp}/mail-down' ] && exit 1\ncat >> '${tmp}/mail.txt'\necho '=====' >> '${tmp}/mail.txt'\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(tmp, 'sendmail.sh'), `#!/bin/sh\n[ -e '${tmp}/mail-down' ] && exit 1\necho "X-Args: $*" >> '${tmp}/mail.txt'\ncat >> '${tmp}/mail.txt'\necho '=====' >> '${tmp}/mail.txt'\n`, { mode: 0o755 })
   await new Promise(done => gateway.listen(0, '127.0.0.1', done))
   const port = 20000 + Math.floor(Math.random() * 20000)
   php = spawn('php', ['-d', 'opcache.enable=0', '-d', `sendmail_path=${path.join(tmp, 'sendmail.sh')}`, '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
     env: { ...process.env, EID_TEST: '1', EID_CONFIG_FILE: path.join(tmp, 'config.php'), EID_UPLOAD_DIR: path.join(docroot, 'uploads'),
-      EID_SKIPCASH_FILE: path.join(tmp, 'skipcash.php'), EID_SKIPCASH_URL: `http://127.0.0.1:${gateway.address().port}` },
+      EID_SKIPCASH_FILE: path.join(tmp, 'skipcash.php'), EID_SMTP_FILE: path.join(tmp, 'smtp.php'), EID_SKIPCASH_URL: `http://127.0.0.1:${gateway.address().port}` },
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   php.stderr.on('data', d => { if (/(Fatal|Warning|Notice|Deprecated)/.test(d)) process.stderr.write(d) })
@@ -703,6 +705,8 @@ test('donation receipts', async () => {
   assert.equal(mails().length, 2, 'the donor and the copy')
   assert.match(mails()[0].raw, /^To: sara@example\.com/m)
   assert.match(mails()[1].raw, /^To: office@example\.org/m)
+  assert.match(mails()[0].raw, /^X-Args: .*-fnoreply@127\.0\.0\.1$/m, 'the envelope sender is the From address')
+  assert.match(mails()[0].raw, /^Message-ID: <\w+@127\.0\.0\.1>/m)
   for (const s of [no(3), 'سارة محمد', '250.00 QAR', 'مائتان وخمسون ريالًا قطريًا', `/pay/receipt?ref=${a.ref}`]) assert.ok(mails()[0].text.includes(s), s)
   const r = (await receipt(a.ref)).data.receipt
   assert.deepEqual([r.no, r.name, r.amount, r.signer.ar], [no(3), 'سارة محمد', 250, 'المدير المالي'])
@@ -728,6 +732,39 @@ test('donation receipts', async () => {
   assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {})).status, 200, 'the admin can always resend')
   assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {}, null)).status, 401)
 
+  // with a mailbox set up, messages go through it; a refusal is shown to the admin, and donors still get theirs by mail()
+  const seen = []
+  let accept = true
+  const smtp = net.createServer(s => {
+    let data = null
+    s.write('220 hi\r\n')
+    readline.createInterface({ input: s, crlfDelay: Infinity }).on('line', l => {
+      if (data) { if (l !== '.') return data.push(l); seen.push(data.join('\n')); data = null; return s.write('250 ok\r\n') }
+      seen.push(l)
+      if (l === 'DATA') { data = []; return s.write('354 go\r\n') }
+      const plain = Buffer.from(l, 'base64').toString()
+      s.write(l.startsWith('EHLO') ? '250-hi\r\n250 AUTH LOGIN\r\n' : l === 'AUTH LOGIN' || plain === 'donate@example.org' ? '334 x\r\n' : plain === 'pa ss' ? (accept ? '235 ok\r\n' : '535 wrong password\r\n') : '250 ok\r\n')
+    })
+    s.on('error', () => {})
+  })
+  await new Promise(done => smtp.listen(0, '127.0.0.1', done))
+  fs.writeFileSync(path.join(tmp, 'smtp.php'), `<?php return ['host' => '127.0.0.1', 'port' => ${smtp.address().port}, 'user' => 'donate@example.org', 'password' => 'pa ss'];`)
+  const before = mails().length
+  assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {})).status, 200)
+  assert.equal(mails().length, before)
+  assert.ok(seen.includes('MAIL FROM:<donate@example.org>') && seen.includes('RCPT TO:<x@example.com>'))
+  assert.match(seen.find(l => l.includes('Subject:')), /^From: .* <donate@example\.org>$/m)
+  const admin = (await call('GET', '/api/admin/donations')).data
+  assert.deepEqual(admin.mailbox, { state: 'ready', user: 'donate@example.org' }, 'never the password')
+  accept = false
+  const r2 = await call('POST', `/api/admin/donations/${row.id}/receipt`, {})
+  assert.equal(r2.status, 502)
+  assert.match(r2.data.error, /535 wrong password/)
+  assert.equal((await donate({ email: 'y@example.com' })).receipt_mailed, true)
+  assert.equal(mails().length, before + 2, 'the donor and the office copy')
+  smtp.close()
+  fs.rmSync(path.join(tmp, 'smtp.php'))
+
   // sandbox payments have their own series and leave the real one alone
   config('sandbox')
   const t = await donate({ email: 't@example.com', lang: 'en' })
@@ -735,7 +772,7 @@ test('donation receipts', async () => {
   assert.match(mails().at(-1).raw, /^To: t@example\.com/m, 'no office copy of a test')
   assert.match(mails().at(-1).text, /no real money was paid/)
   config('live')
-  assert.equal((await donate()).receipt_no, no(8))
+  assert.equal((await donate()).receipt_no, no(9))
   fs.rmSync(file)
 })
 

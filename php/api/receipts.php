@@ -142,14 +142,13 @@ function receipt_mail(array $d, $to, $limit = EID_RECEIPT_MAX_MAILS)
 {
     $r = q('UPDATE donations SET receipt_mails = receipt_mails + 1 WHERE id = ?' . ($limit ? ' AND receipt_mails < ' . (int)$limit : ''), [(int)$d['id']]);
     if (!$r['affectedRows']) throw new HttpError(429, 'تم إرسال السند أكثر من مرة. احفظه من زر الطباعة أو تواصل معنا.');
-    if (!receipt_send($d, $to)) return false;
+    if (!receipt_send($d, $to, !$limit)) return false; // the admin sees why a mailbox refuses
     q('UPDATE donations SET receipt_mailed_at = ? WHERE id = ?', [gmdate('c'), (int)$d['id']]);
     return true;
 }
 
-function receipt_send(array $d, $to)
+function receipt_send(array $d, $to, $strict = false)
 {
-    if (!filter_var($to, FILTER_VALIDATE_EMAIL) || !function_exists('mail')) return false;
     $r = receipt_data($d);
     $en = (jparse($d['content'])['lang'] ?? 'ar') === 'en';
     $L = function ($ar, $enText) use ($en) { return $en ? $enText : $ar; };
@@ -157,7 +156,6 @@ function receipt_send(array $d, $to)
     $pick = function ($v) use ($en) { return trim((string)(is_array($v) ? (($en ? ($v['en'] ?? '') : '') ?: ($v['ar'] ?? '')) : $v)); };
     $org = $pick($site['site_name'] ?? '') ?: $L('مؤسسة عيد الخيرية', 'Eid Charity');
     $host = preg_replace('/[^A-Za-z0-9.:\-]/', '', $_SERVER['HTTP_HOST'] ?? '') ?: 'localhost';
-    $domain = preg_replace('/:\d+$/', '', $host);
     $link = "https://$host/pay/receipt?ref=" . $r['ref'];
     $date = gmdate('Y/m/d', (strtotime((string)$r['date']) ?: time()) + EID_QATAR_TIME);
     $money = function ($v) { return number_format((float)$v, 2) . ' QAR'; };
@@ -199,19 +197,8 @@ function receipt_send(array $d, $to)
         . '<tr><td align="center" style="padding:26px 28px"><a href="' . $h($link) . '" style="display:inline-block;background:#8A0047;color:#fff;text-decoration:none;font-weight:bold;font-size:16px;padding:13px 30px;border-radius:26px">' . $button . '</a></td></tr>'
         . '<tr><td align="center" style="background:#003049;color:#fff;padding:16px 24px;font-size:13px;line-height:1.8"><b>' . $h($org) . '</b><br><bdi>' . $h($contact) . '</bdi></td></tr></table></body></html>';
 
-    $b64 = function ($s) { return '=?UTF-8?B?' . base64_encode($s) . '?='; };
-    $from = trim((string)(receipt_settings()['from_email'] ?? ''));
-    if (!filter_var($from, FILTER_VALIDATE_EMAIL)) $from = "noreply@$domain";
-    $reply = $pick($site['email'] ?? '');
-    $mark = 'eid-' . bin2hex(random_bytes(12));
-    $part = function ($type, $body) use ($mark) {
-        return "--$mark\r\nContent-Type: $type; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
-    };
-    $headers = implode("\r\n", array_filter(['MIME-Version: 1.0', 'From: ' . $b64($org) . " <$from>",
-        filter_var($reply, FILTER_VALIDATE_EMAIL) ? "Reply-To: $reply" : '', "Content-Type: multipart/alternative; boundary=\"$mark\""]));
-    $subject = $b64($L('سند قبض رقم ', 'Donation receipt ') . $r['no']);
-    $body = $part('text/plain', $text) . $part('text/html', $html) . "--$mark--\r\n";
-    $ok = @mail($to, $subject, $body, $headers, '-f' . escapeshellarg($from)) || @mail($to, $subject, $body, $headers); // some hosts refuse -f
+    $ok = eid_mail($to, trim((string)(receipt_settings()['from_email'] ?? '')), $org, $pick($site['email'] ?? ''),
+        $L('سند قبض رقم ', 'Donation receipt ') . $r['no'], $text, $html, $strict);
     if (!$ok) error_log('[eid] the mail server refused the receipt ' . $r['no']);
     return $ok;
 }
