@@ -39,12 +39,19 @@ function verify_token($token)
     return ['id' => (int)$rows[0]['id'], 'username' => $rows[0]['username']];
 }
 
-function request_token()
+/** The raw Authorization header, also on hosts that hide it from PHP. */
+function auth_header()
 {
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
     if (!$h && function_exists('getallheaders')) {
         foreach (getallheaders() as $k => $v) if (strtolower($k) === 'authorization') $h = $v;
     }
+    return (string)$h;
+}
+
+function request_token()
+{
+    $h = auth_header();
     if ($h && preg_match('/^Bearer\s+(.+)$/i', $h, $m)) return trim($m[1]);
     // Some shared hosts strip the Authorization header, so the client also sends this one.
     return $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';

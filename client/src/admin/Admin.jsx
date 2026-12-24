@@ -8,6 +8,7 @@ import PagesPage from './PagesPage.jsx'
 import SettingsPage from './SettingsPage.jsx'
 import AccountPage from './AccountPage.jsx'
 import EntriesPage from './EntriesPage.jsx'
+import DonationsAdminPage from './DonationsAdminPage.jsx'
 import './admin.css'
 
 function useHashRoute() {
@@ -136,6 +137,7 @@ function AuthForm({ setup, onAuth }) {
 const NAV = [
   ['/sections', 'أقسام الصفحة الرئيسية'],
   ['/pages', 'الصفحات الفرعية'],
+  ['/donations', 'التبرعات والدفع'],
   ['/entries', 'الطلبات الواردة'],
   ['/menu', 'المنيو الرئيسية'],
   ['/settings', 'الإعدادات العامة'],
@@ -154,6 +156,7 @@ function Shell({ user, onLogout }) {
   if (sectionMatch) page = <SectionEditor id={Number(sectionMatch[1])} />
   else if (pageMatch) page = <SectionsPage pageId={Number(pageMatch[1])} />
   else if (route === '/pages') page = <PagesPage />
+  else if (route === '/donations') page = <DonationsAdminPage />
   else if (route === '/entries') page = <EntriesPage onUnread={setUnread} />
   else if (route === '/menu') page = <MenuPage />
   else if (route === '/settings') page = <SettingsPage />

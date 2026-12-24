@@ -5,6 +5,7 @@ import DonationPage from './DonationPage.jsx'
 import DonationsPage from './DonationsPage.jsx'
 import NewsPage from './NewsPage.jsx'
 import CartPage, { CartButton, CartToast } from './CartPage.jsx'
+import PayPage, { PayResult } from './PayPage.jsx'
 import GiftPage, { GiftCardView } from './GiftPage.jsx'
 import { ChevDown, Phone, Mail, Pin, SOCIAL_ICONS, SOCIAL_OPTIONS, M, G, N } from '../shared/icons.jsx'
 import './site.css'
@@ -26,8 +27,11 @@ const cartPage = /^\/cart\/?$/.test(window.location.pathname)
 // The gift page («أغلى هدية») lives at /gift; the card a recipient opens lives at /gift/card.
 const giftPage = /^\/gift\/?$/.test(window.location.pathname)
 const giftCard = /^\/gift\/card\/?$/.test(window.location.pathname)
-const apiUrl = pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : '/api/site'
-const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard)
+// The donor's details before paying live at /pay; SkipCash sends the donor back to /pay/result.
+const payPage = /^\/pay\/?$/.test(window.location.pathname)
+const payResult = /^\/pay\/result\/?$/.test(window.location.pathname)
+const apiUrl = pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : '/api/site'
+const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult)
 
 // The header's donate button opens the donations page unless another link was set in the admin.
 // The old default logo (/logo.jpg) is replaced by the brand SVG; a logo uploaded in /admin still wins.
@@ -74,7 +78,7 @@ export default function Site() {
       const cn = data.campaign?.content?.name || data.news?.content?.title
       const dt = data.settings.donations_title
       const gt = data.gift?.content?.title
-      const page = cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
+      const page = payPage || payResult ? (lang === 'en' ? 'Complete your donation' : 'إتمام التبرع') : cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
       document.title = page ? `${page} | ${site}` : site
     }
   }, [data, lang])
@@ -108,7 +112,9 @@ export default function Site() {
           {data.donations && !data.gift && <DonationsPage data={data} />}
           {giftPage && data.gift && <GiftPage data={data} />}
           {giftCard && data.gift && <GiftCardView />}
-          {cartPage && !data.notFound && <CartPage fallbackPay={(data.sections || []).find(s => s.type === 'hero' && s.content?.donate_action_url)?.content.donate_action_url || ''} />}
+          {cartPage && !data.notFound && <CartPage fallbackPay={data.pay_url || ''} />}
+          {payPage && data.pay && <PayPage pay={data.pay} />}
+          {payResult && data.pay && <PayResult />}
           {(cartPage ? [] : data.sections || []).map(s => {
             const C = SECTION_COMPONENTS[s.type]
             return C ? <C key={s.id} section={s} content={s.content || {}} items={(s.items || []).map(i => ({ ...i.content, _id: i.id }))} /> : null
