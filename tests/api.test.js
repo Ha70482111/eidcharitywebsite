@@ -48,9 +48,11 @@ const call = async (method, url, body, tok = token, header = 'Authorization') =>
 test.before(async () => {
   fs.cpSync(path.join(ROOT, 'php'), docroot, { recursive: true })
   fs.writeFileSync(path.join(docroot, 'index.html'), '<!doctype html><title>app</title>')
+  // stands in for the mail server: keeps every message, or refuses them while the file mail-down exists
+  fs.writeFileSync(path.join(tmp, 'sendmail.sh'), `#!/bin/sh\n[ -e '${tmp}/mail-down' ] && exit 1\ncat >> '${tmp}/mail.txt'\necho '=====' >> '${tmp}/mail.txt'\n`, { mode: 0o755 })
   await new Promise(done => gateway.listen(0, '127.0.0.1', done))
   const port = 20000 + Math.floor(Math.random() * 20000)
-  php = spawn('php', ['-d', 'opcache.enable=0', '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
+  php = spawn('php', ['-d', 'opcache.enable=0', '-d', `sendmail_path=${path.join(tmp, 'sendmail.sh')}`, '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
     env: { ...process.env, EID_TEST: '1', EID_CONFIG_FILE: path.join(tmp, 'config.php'), EID_UPLOAD_DIR: path.join(docroot, 'uploads'),
       EID_SKIPCASH_FILE: path.join(tmp, 'skipcash.php'), EID_SKIPCASH_URL: `http://127.0.0.1:${gateway.address().port}` },
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -652,6 +654,88 @@ test('SkipCash payments', async () => {
   Object.assign(skipcash.payments[r.data.pay_url.split('/').pop()], { statusId: 3 })
   const last = (await call('GET', '/api/admin/donations')).data.donations[0]
   assert.equal((await call('POST', `/api/admin/donations/${last.id}/check`)).data.status, 'canceled')
+  fs.rmSync(file)
+})
+
+test('donation receipts', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  const mails = () => {
+    const f = path.join(tmp, 'mail.txt')
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('=====\n').filter(Boolean).map(raw => ({
+      raw, text: raw.split(/Content-Transfer-Encoding: base64\r?\n\r?\n/).slice(1).map(p => Buffer.from(p.split('--eid-')[0], 'base64').toString()).join('\n'),
+    })) : []
+  }
+  const cookie = { 'Content-Type': 'application/json', Cookie: 'eid_pay_test=1' }
+  const start = async (over = {}) => {
+    const res = await fetch(base + '/api/pay', { method: 'POST', headers: cookie, body: JSON.stringify({ first_name: 'سارة', last_name: 'محمد', phone: '55551234', amount: 250, ...over }) })
+    const d = await res.json()
+    assert.equal(res.status, 200, d.error)
+    return { ref: d.ref, id: d.pay_url.split('/').pop() }
+  }
+  const status = async p => (await call('GET', `/api/pay/status?id=${p.id}`, undefined, null)).data
+  const donate = async over => {
+    const p = await start(over)
+    skipcash.payments[p.id].statusId = 2
+    return { ...p, ...await status(p) }
+  }
+  const receipt = ref => call('GET', `/api/pay/receipt?ref=${ref}`, undefined, null)
+  const email = (ref, to) => call('POST', '/api/pay/receipt/email', { ref, email: to }, null)
+  const year = new Date(Date.now() + 3 * 3600e3).getUTCFullYear()
+  const no = n => `EID-${year}-${String(n).padStart(6, '0')}`
+
+  // the two payments of the previous test took 1 and 2; unpaid tries take no number
+  config('live')
+  let list = (await call('GET', '/api/admin/donations')).data.donations
+  assert.deepEqual(list.map(d => d.receipt_no).filter(Boolean), [no(2), no(1)])
+  const unpaid = await start()
+  assert.equal((await status(unpaid)).receipt_no, null)
+  assert.equal((await receipt(unpaid.ref)).status, 404)
+  assert.equal((await receipt('EIDUNKNOWN')).status, 404)
+
+  // paid with an e-mail: next number and one message, however often SkipCash's answer is applied
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { from_email: 'bad' })).status, 400)
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { signer: { ar: 'المدير المالي' } }, null)).status, 401)
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { signer: { ar: 'المدير المالي' }, copy_email: 'office@example.org', x: 1 })).status, 200)
+  const a = await donate({ email: 'sara@example.com' })
+  assert.deepEqual([a.receipt_no, a.receipt_mailed], [no(3), true])
+  await status(a)
+  assert.equal(mails().length, 2, 'the donor and the copy')
+  assert.match(mails()[0].raw, /^To: sara@example\.com/m)
+  assert.match(mails()[1].raw, /^To: office@example\.org/m)
+  for (const s of [no(3), 'سارة محمد', '250.00 QAR', 'مائتان وخمسون ريالًا قطريًا', `/pay/receipt?ref=${a.ref}`]) assert.ok(mails()[0].text.includes(s), s)
+  const r = (await receipt(a.ref)).data.receipt
+  assert.deepEqual([r.no, r.name, r.amount, r.signer.ar], [no(3), 'سارة محمد', 250, 'المدير المالي'])
+  assert.ok(!/5555|sara@/.test(JSON.stringify(r)), 'no phone or e-mail on the receipt')
+
+  // several payments in a row: different numbers, without gaps
+  const many = await Promise.all([1, 2, 3, 4].map(() => donate()))
+  assert.deepEqual(many.map(d => d.receipt_no).sort(), [4, 5, 6, 7].map(no))
+
+  // no e-mail given: the donor can ask for it, a limited number of times; a refused message is reported
+  const b = many[0]
+  assert.equal(b.receipt_mailed, false)
+  assert.equal((await email(b.ref, 'nope')).status, 400)
+  assert.equal((await email(unpaid.ref, 'x@example.com')).status, 404)
+  fs.writeFileSync(path.join(tmp, 'mail-down'), '')
+  assert.equal((await email(b.ref, 'x@example.com')).status, 502)
+  fs.rmSync(path.join(tmp, 'mail-down'))
+  assert.equal((await status(b)).receipt_mailed, false)
+  for (let i = 0; i < 4; i++) assert.equal((await email(b.ref, 'x@example.com')).status, 200)
+  assert.equal((await email(b.ref, 'x@example.com')).status, 429)
+  const row = (await call('GET', '/api/admin/donations')).data.donations.find(d => d.ref === b.ref)
+  assert.equal(row.email, 'x@example.com')
+  assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {})).status, 200, 'the admin can always resend')
+  assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {}, null)).status, 401)
+
+  // sandbox payments have their own series and leave the real one alone
+  config('sandbox')
+  const t = await donate({ email: 't@example.com', lang: 'en' })
+  assert.equal(t.receipt_no, 'TEST-000001')
+  assert.match(mails().at(-1).raw, /^To: t@example\.com/m, 'no office copy of a test')
+  assert.match(mails().at(-1).text, /no real money was paid/)
+  config('live')
+  assert.equal((await donate()).receipt_no, no(8))
   fs.rmSync(file)
 })
 

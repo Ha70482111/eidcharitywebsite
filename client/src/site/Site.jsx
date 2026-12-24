@@ -6,6 +6,7 @@ import DonationsPage from './DonationsPage.jsx'
 import NewsPage from './NewsPage.jsx'
 import CartPage, { CartButton, CartToast } from './CartPage.jsx'
 import PayPage, { PayResult } from './PayPage.jsx'
+import ReceiptPage from './ReceiptPage.jsx'
 import GiftPage, { GiftCardView } from './GiftPage.jsx'
 import { ChevDown, Phone, Mail, Pin, SOCIAL_ICONS, SOCIAL_OPTIONS, M, G, N } from '../shared/icons.jsx'
 import './site.css'
@@ -30,8 +31,10 @@ const giftCard = /^\/gift\/card\/?$/.test(window.location.pathname)
 // The donor's details before paying live at /pay; SkipCash sends the donor back to /pay/result.
 const payPage = /^\/pay\/?$/.test(window.location.pathname)
 const payResult = /^\/pay\/result\/?$/.test(window.location.pathname)
-const apiUrl = pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : '/api/site'
-const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult)
+// The printable receipt of a paid donation lives at /pay/receipt?ref=… and shows without the site's header and footer.
+const payReceipt = /^\/pay\/receipt\/?$/.test(window.location.pathname)
+const apiUrl = payReceipt ? `/api/pay/receipt?ref=${encodeURIComponent(new URLSearchParams(window.location.search).get('ref') || '')}` : pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : '/api/site'
+const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult || payReceipt)
 
 // The header's donate button opens the donations page unless another link was set in the admin.
 // The old default logo (/logo.jpg) is replaced by the brand SVG; a logo uploaded in /admin still wins.
@@ -71,7 +74,8 @@ export default function Site() {
   }, [lang])
 
   useEffect(() => {
-    if (data?.settings?.site_name) {
+    if (data?.receipt) document.title = `سند قبض ${data.receipt.no}` // also the file name when saved as PDF
+    else if (data?.settings?.site_name) {
       const n = data.settings.site_name
       const site = (lang === 'en' ? n.en : n.ar) || n.ar || ''
       const p = data.page
@@ -97,6 +101,8 @@ export default function Site() {
 
   const toggle = () => setLang(l => (l === 'ar' ? 'en' : 'ar'))
   const settings = data.settings || {}
+
+  if (data.receipt) return <LangCtx.Provider value={{ lang, toggle, settings }}><ReceiptPage r={data.receipt} logo={logoSrc(settings)} /></LangCtx.Provider>
 
   return (
     <LangCtx.Provider value={{ lang, toggle, settings }}>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLang } from './lang.jsx'
 import { cartKey, removeFromCart } from './cart.js'
+import { ReceiptEmail, receiptDate } from './ReceiptPage.jsx'
 import { Lock, Check, M, MD } from '../shared/icons.jsx'
 
 const TXT = {
@@ -13,6 +14,7 @@ const TXT = {
   phone: ['رقم الجوال', 'Mobile number'],
   phoneHelp: ['خارج قطر: اكتب الرقم مع مفتاح الدولة، مثال ⁦+201001234567⁩', 'Outside Qatar, include the country code, e.g. +201001234567'],
   email: ['البريد الإلكتروني (اختياري)', 'Email (optional)'],
+  emailHelp: ['اكتبه ليصلك سند القبض فور إتمام التبرع.', 'Add it to receive your receipt as soon as you donate.'],
   summary: ['ملخص التبرع', 'Donation summary'],
   general: ['تبرع عام', 'General donation'],
   gift: ['إهداء إلى', 'A gift to'],
@@ -40,6 +42,9 @@ const TXT = {
   retry: ['حاول مرة أخرى', 'Try again'],
   home: ['العودة للرئيسية', 'Back to home'],
   ref: ['الرقم المرجعي', 'Reference'],
+  receiptNo: ['رقم سند القبض', 'Receipt no.'],
+  date: ['التاريخ', 'Date'],
+  receipt: ['عرض سند القبض وطباعته', 'View and print the receipt'],
   card: ['افتح بطاقة الإهداء وأرسلها', 'Open the gift card to send it'],
 }
 const useL = () => { const { lang } = useLang(); return k => TXT[k][lang === 'en' ? 1 : 0] }
@@ -127,7 +132,7 @@ export default function PayPage({ pay }) {
               {input('first_name', { label: 'first', input: { required: true, maxLength: 60, autoComplete: 'given-name' } })}
               {input('last_name', { label: 'last', input: { required: true, maxLength: 60, autoComplete: 'family-name' } })}
               {input('phone', { label: 'phone', wide: true, help: L('phoneHelp'), input: { required: true, type: 'tel', dir: 'ltr', inputMode: 'tel', maxLength: 20, autoComplete: 'tel', 'aria-describedby': 'pay-phone-help' } })}
-              {input('email', { label: 'email', wide: true, input: { type: 'email', dir: 'ltr', maxLength: 200, autoComplete: 'email' } })}
+              {input('email', { label: 'email', wide: true, help: L('emailHelp'), input: { type: 'email', dir: 'ltr', maxLength: 200, autoComplete: 'email', 'aria-describedby': 'pay-email-help' } })}
             </div>
           </div>
 
@@ -204,11 +209,15 @@ export function PayResult() {
         <div className="ec-dn-card"><div className="ec-dn-card-body">
           {(d.items || []).map((i, n) => <div key={n} className="ec-cart-line"><span>{i.name}</span><span>{fmt(i.amount)} QAR</span></div>)}
           {d.amount > 0 && <div className="ec-dn-total"><span>{L('total')}</span><strong>{fmt(d.amount)} QAR</strong></div>}
+          {d.receipt_no && <div className="ec-cart-line"><span>{L('receiptNo')}</span><span dir="ltr">{d.receipt_no}</span></div>}
+          {d.receipt_no && <div className="ec-cart-line"><span>{L('date')}</span><span dir="ltr">{receiptDate(d.paid_at)}</span></div>}
           {ref && <div className="ec-cart-line"><span>{L('ref')}</span><span dir="ltr">{ref}</span></div>}
         </div></div>
       )}
+      {d.receipt_no && <ReceiptEmail donation={d.ref} sent={d.receipt_mailed} />}
       <div className="ec-gf-view-actions">
-        {paid && d.gift_card && <a className="ec-btn-primary" href={`/gift/card?g=${d.gift_card}`}>{L('card')}</a>}
+        {d.receipt_no && <a className="ec-btn-primary" href={`/pay/receipt?ref=${d.ref}`}>{L('receipt')}</a>}
+        {paid && d.gift_card && <a className={d.receipt_no ? 'ec-btn-outline' : 'ec-btn-primary'} href={`/gift/card?g=${d.gift_card}`}>{L('card')}</a>}
         {lost && <a className="ec-btn-primary" href={back}>{L('retry')}</a>}
         {d.status === 'pending' && <button type="button" className="ec-btn-primary" onClick={() => setRound(n => n + 1)}>{L('recheck')}</button>}
         <a className="ec-btn-outline" href="/">{L('home')}</a>
