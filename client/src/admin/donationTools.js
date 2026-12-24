@@ -1,4 +1,4 @@
-// Shared by the donation pages of /admin: labels, number and date formats (always Qatar time), periods and Excel files.
+// Shared by the donation pages of /admin: labels, number and date formats (always Qatar time), and periods.
 
 export const STATUS = {
   paid: ['مدفوع', '#1F7A4D'], pending: ['لم يكتمل', '#7E6124'], failed: ['فشل', '#A32020'], canceled: ['ملغي', '#6A6560'],
@@ -22,9 +22,9 @@ export function dayName(key, withYear = true) {
   return [d && Number(d), MONTHS[m - 1], withYear && y].filter(Boolean).join(' ')
 }
 /** A stored UTC time on a Qatar clock: '2026-12-24 10:43' */
-export function qatarTime(iso) {
+export function qatarTime(iso, seconds = false) {
   const t = new Date(iso)
-  return !iso || isNaN(t) ? '' : new Date(t.getTime() + 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ')
+  return !iso || isNaN(t) ? '' : new Date(t.getTime() + 3 * 3600e3).toISOString().slice(0, seconds ? 19 : 16).replace('T', ' ')
 }
 
 export const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10)
@@ -39,14 +39,3 @@ export const PERIODS = [
 
 /** Query string without the empty values. */
 export const query = o => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null && v !== false)).toString()
-
-/** Downloads rows as a CSV file that Excel opens in Arabic. */
-export function downloadCsv(name, rows) {
-  // a leading = + - @ would run as a formula in Excel
-  const cell = v => { const s = String(v ?? ''); return `"${(typeof v !== 'number' && /^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"` }
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
-  a.download = `${name}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-}

@@ -163,14 +163,54 @@ function pay_apply(array $d, $statusId, $amount, $paymentId, $visaId, $card)
         $new = 'review';
     }
     if ($new === 'paid' || $new === 'review') {
-        $r = q("UPDATE donations SET status = ?, paid_at = ?, payment_id = ?, visa_id = ?, card_type = ? WHERE id = ? AND status NOT IN ('paid', 'refunded', 'review')",
+        $r = q("UPDATE donations SET status = ?, paid_at = ?, payment_id = ?, visa_id = ?, card_type = ?, gateway = NULL, gateway_at = NULL WHERE id = ? AND status NOT IN ('paid', 'refunded', 'review')",
             [$new, gmdate('c'), str($paymentId, 40), str($visaId, 64), str($card, 40), (int)$d['id']]);
         if ($new === 'paid' && $r['affectedRows'] === 1) receipt_on_paid($d['id']); // only the first notice of a payment gets here
     } elseif ($new === 'refunded') {
         q("UPDATE donations SET status = 'refunded' WHERE id = ?", [(int)$d['id']]);
     } else {
-        q("UPDATE donations SET status = ? WHERE id = ? AND status IN ('pending', 'failed', 'canceled')", [$new, (int)$d['id']]);
+        q("UPDATE donations SET status = ?, gateway = NULL, gateway_at = NULL WHERE id = ? AND status IN ('pending', 'failed', 'canceled')", [$new, (int)$d['id']]);
     }
+}
+
+/**
+ * Keeps SkipCash's own answer about a finished payment (network, finish time, reason…) for the Excel file and the
+ * payment's details. Personal data, card numbers and links are left out. pay_apply() clears it when the status changes.
+ */
+function pay_keep_answer(array $d, array $p)
+{
+    $new = is_numeric($p['statusId'] ?? null) ? (EID_PAY_STATUS[(int)$p['statusId']] ?? null) : null;
+    if ($new === null || $new === 'pending') return;
+    $was = ['paid', 'refunded', 'review'];
+    if ($new !== $d['status'] && !(in_array($new, $was, true) && in_array($d['status'], $was, true))) return; // about another try
+    $keep = [];
+    foreach ($p as $k => $v) {
+        if (is_scalar($v) && (string)$v !== '' && !preg_match('/name|phone|mail|url|token|number|nubmer|key|street|address|city|postal/i', (string)$k)) $keep[str($k, 60)] = is_string($v) ? str($v, 300) : $v;
+    }
+    q('UPDATE donations SET gateway = ?, gateway_at = ? WHERE id = ?', [jenc($keep), gmdate('c'), (int)$d['id']]);
+}
+
+/** What the kept answer says, whatever the letter case of its field names. */
+function pay_answer(array $r)
+{
+    $a = array_change_key_case(jparse($r['gateway'] ?? null));
+    $pick = function (array $keys) use ($a) {
+        foreach ($keys as $k) if (isset($a[$k]) && trim((string)$a[$k]) !== '') return trim((string)$a[$k]);
+        return '';
+    };
+    $code = $pick(['reasoncode', 'responsecode']);
+    $text = $pick(['reasondescription', 'reasonmessage', 'reasontext', 'reason', 'responsemessage', 'responsedescription']);
+    $finished = $pick(['finisheddate', 'finishedat']);
+    if ($finished !== '') {
+        $t = strtotime($finished . (preg_match('/(Z|[+-]\d\d:?\d\d)$/i', $finished) ? '' : ' UTC'));
+        // without a time zone it is either UTC or Qatar time: the one closer to the time the payment started
+        $start = strtotime($r['created_at']);
+        if ($t && !preg_match('/(Z|[+-]\d\d:?\d\d)$/i', $finished) && abs($t - EID_QATAR_TIME - $start) < abs($t - $start)) $t -= EID_QATAR_TIME;
+        $finished = $t && $t > 0 ? gmdate('c', $t) : '';
+    }
+    return ['card_type' => $r['card_type'] !== '' ? $r['card_type'] : $pick(['cardtype']), 'visa_id' => $r['visa_id'] !== '' ? $r['visa_id'] : $pick(['visaid']),
+        'scheme' => $pick(['scheme', 'cardscheme', 'cardbrand', 'network']), 'finished_at' => $finished !== '' ? $finished : $r['paid_at'],
+        'reason' => $text !== '' && $code !== '' && strpos($code, $text) === false ? "$code - $text" : ($code !== '' ? $code : $text)];
 }
 
 /** Asks SkipCash about a payment and applies its answer to the donation the payment belongs to; returns that donation. */
@@ -182,6 +222,7 @@ function pay_refresh($paymentId)
     $d = $ref !== '' ? donation_by('ref', $ref) : null;
     if (!$d) return null;
     pay_apply($d, $p['statusId'] ?? null, $p['amount'] ?? null, $p['id'] ?? $paymentId, $p['visaId'] ?? '', $p['cardType'] ?? '');
+    pay_keep_answer(donation_by('ref', $ref), $p);
     return donation_by('ref', $ref);
 }
 
@@ -281,9 +322,11 @@ route('POST', '/api/pay/webhook', function ($ctx) {
 function donation_row($r)
 {
     $c = jparse($r['content']);
+    $a = pay_answer($r);
     return ['id' => (int)$r['id'], 'ref' => $r['ref'], 'status' => $r['status'], 'is_test' => (bool)(int)$r['is_test'], 'amount' => (float)$r['amount'],
         'name' => $r['name'], 'phone' => $r['phone'], 'email' => $r['email'], 'created_at' => $r['created_at'], 'paid_at' => $r['paid_at'],
-        'payment_id' => $r['payment_id'], 'visa_id' => $r['visa_id'], 'card_type' => $r['card_type'],
+        'payment_id' => $r['payment_id'], 'visa_id' => $a['visa_id'], 'card_type' => $a['card_type'],
+        'scheme' => $a['scheme'], 'finished_at' => $a['finished_at'], 'reason' => $a['reason'],
         'items' => $c['items'] ?? [], 'gift' => $c['gift'] ?? null, 'receipt_no' => $r['receipt_no'], 'receipt_mailed_at' => $r['receipt_mailed_at']];
 }
 route('GET', '/api/admin/donations', function () {
@@ -293,6 +336,29 @@ route('GET', '/api/admin/donations', function () {
     return ['donations' => array_map('donation_row', q('SELECT * FROM donations ORDER BY id DESC LIMIT 2000')),
         'receipt' => (object)receipt_settings(), 'mailbox' => ['state' => smtp_config()['state'], 'user' => smtp_config()['user'] ?? ''], 'paid_count' => (int)$sum['n'], 'paid_total' => (float)$sum['t'],
         'gateway' => ['state' => $c['state'], 'mode' => $c['mode'], 'missing' => $c['missing']]]; // never the keys themselves
+});
+// Before an Excel file: asks SkipCash for the details of finished payments that have none yet, a few at a time, newest
+// first. The browser repeats the call with the answer's "before" until "left" is 0. It never changes a status.
+route('POST', '/api/admin/donations/fill', function ($ctx) {
+    eid_ensure_schema();
+    $c = pay_config();
+    $test = empty($ctx['body']['test']) ? 0 : 1;
+    $out = ['left' => 0, 'before' => intv($ctx['body']['before'] ?? 0), 'failed' => 0, 'stopped' => false];
+    if ($c['state'] !== 'ready' || $test !== ($c['mode'] === 'live' ? 0 : 1)) return $out; // the live gateway doesn't know sandbox payments, nor the other way round
+    if ($out['before'] <= 0) $out['before'] = PHP_INT_MAX;
+    $todo = "FROM donations WHERE is_test = ? AND id < ? AND gateway_at IS NULL AND payment_id <> '' AND status <> 'pending'";
+    $row = 0; // failures in a row
+    $start = microtime(true);
+    foreach (q("SELECT * $todo ORDER BY id DESC LIMIT 10", [$test, $out['before']]) as $d) {
+        $p = pay_api('GET', '/' . $d['payment_id'], $c['client_id']);
+        if ($p && ($p['transactionId'] ?? '') === $d['ref']) { pay_keep_answer($d, $p); $row = 0; }
+        else { $out['failed']++; $row++; }
+        $out['before'] = (int)$d['id'];
+        if ($row >= 3 || microtime(true) - $start > 12) break;
+    }
+    $out['left'] = (int)q("SELECT COUNT(*) AS n $todo", [$test, $out['before']])[0]['n'];
+    $out['stopped'] = $row >= 3;
+    return $out;
 });
 route('POST', '/api/admin/donations/:id/check', function ($ctx) {
     $id = intv($ctx['params']['id']);
