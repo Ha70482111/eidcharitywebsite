@@ -103,7 +103,8 @@ function eid_ensure_schema(PDO $pdo = null)
     $n = (int)q('SELECT COUNT(*) AS n FROM sections', [], $pdo)[0]['n'];
     $m = (int)q("SELECT COUNT(*) AS m FROM settings WHERE k = 'site'", [], $pdo)[0]['m'];
     if ($n === 0 && $m === 0) eid_seed($pdo);
-    foreach (['receipt_no' => 'VARCHAR(30) NULL', 'receipt_mails' => 'INT NOT NULL DEFAULT 0', 'receipt_mailed_at' => 'VARCHAR(30) NULL'] as $col => $def) eid_add_column($pdo, 'donations', $col, $def);
+    foreach (['receipt_no' => 'VARCHAR(30) NULL', 'receipt_mails' => 'INT NOT NULL DEFAULT 0', 'receipt_mailed_at' => 'VARCHAR(30) NULL',
+        'gateway' => 'LONGTEXT NULL', 'gateway_at' => 'VARCHAR(30) NULL'] as $col => $def) eid_add_column($pdo, 'donations', $col, $def);
     eid_import_pages($pdo);
     eid_import_pages($pdo, 'pages_imported_2', ['success-stories']);
     eid_import_donations($pdo);
