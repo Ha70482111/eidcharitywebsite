@@ -429,6 +429,29 @@ test('a database linked before the success-stories page gets it once', () => {
   assert.equal(res.group, 0, 'no extra menu group on the second pass')
 })
 
+test('sample contact and licence texts are replaced once, the owner\'s own stay', () => {
+  const script = `
+    require ${JSON.stringify(path.join(ROOT, 'php/api/db.php'))};
+    eid_ensure_schema();
+    $old = ['phone' => '+974 4000 0000', 'email' => 'owner@example.org', 'license' => ['ar' => 'مرخصة من وزارة التنمية الاجتماعية والأسرة — دولة قطر | رقم الترخيص: 001/2010', 'en' => 'Licensed by Ministry of Social Development & Family — Qatar | License No: 001/2010']];
+    q("UPDATE settings SET v = ? WHERE k = 'site'", [jenc($old)]);
+    q("UPDATE sections SET content = ? WHERE id = 1", [jenc(['secure_note' => ['ar' => 'دفع آمن — مرخص من وزارة التنمية الاجتماعية والأسرة'], 'n' => 'رقم الترخيص: KH/2024/012'])]);
+    q("DELETE FROM settings WHERE k = 'org_details_updated'");
+    eid_ensure_schema();
+    $site = jparse(q("SELECT v FROM settings WHERE k = 'site'")[0]['v']);
+    $sec = jparse(q("SELECT content FROM sections WHERE id = 1")[0]['content']);
+    q("UPDATE settings SET v = ? WHERE k = 'site'", [jenc($old)]);
+    eid_ensure_schema();
+    echo json_encode([$site, $sec, jparse(q("SELECT v FROM settings WHERE k = 'site'")[0]['v'])['phone']]);`
+  const out = require('node:child_process').execFileSync('php', ['-r', script], { env: { ...process.env, EID_DB_DRIVER: 'sqlite', EID_SQLITE_FILE: path.join(tmp, 'org.sqlite') } })
+  const [site, sec, again] = JSON.parse(out)
+  assert.deepEqual([site.phone, site.email], ['+974 4040 5555', 'owner@example.org'])
+  assert.equal(site.license.ar, 'مرخصة من هيئة تنظيم الأعمال الخيرية — دولة قطر | رقم قيد المنشأة: 00005903')
+  assert.equal(site.license.en, 'Licensed by the Regulatory Authority for Charitable Activities — Qatar | Establishment Registration No: 00005903')
+  assert.deepEqual(sec, { secure_note: { ar: 'دفع آمن — مرخص من هيئة تنظيم الأعمال الخيرية' }, n: 'رقم الترخيص: KH/2024/012' })
+  assert.equal(again, '+974 4000 0000', 'runs once')
+})
+
 test('volunteer and partnership pages with forms', async () => {
   const site = (await call('GET', '/api/site', undefined, null)).data
   const join = site.sections.find(s => s.type === 'join')
@@ -606,6 +629,11 @@ test('SkipCash payments', async () => {
   assert.equal(r.status, 200)
   assert.match(r.data.pay_url, /^https:\/\/skipcash\.test\/pay\//)
   const { auth, body } = skipcash.requests[0]
+  const r0 = await pay({ items: [{ id: a.id, amount: 60 }, { id: 'general', amount: 40 }], category: 'مشروع | تبرع عام' })
+  const lines = (await status(`ref=${r0.data.ref}`)).data.items.map(i => i.name)
+  assert.equal(lines[1], 'تبرع عام', 'not the names of the whole cart')
+  const r1 = await pay({ category: 'تبرع عام' })
+  assert.equal((await status(`ref=${r1.data.ref}`)).data.items[0].name, 'تبرع عام')
   assert.deepEqual([body.Amount, body.FirstName, body.LastName, body.Phone, body.TransactionId], ['100.00', 'أحمد', 'علي', '+97455551234', r.data.ref])
   assert.equal(auth, crypto.createHmac('sha256', 'secret-1').update(['Uid', 'KeyId', 'Amount', 'FirstName', 'LastName', 'Phone', 'Email', 'TransactionId'].map(k => `${k}=${body[k]}`).join(',')).digest('base64'))
   assert.match(body.WebhookUrl, /^https:.*\/api\/pay\/webhook$/)
@@ -649,7 +677,7 @@ test('SkipCash payments', async () => {
   assert.equal((await call('GET', '/api/admin/donations', undefined, null)).status, 401)
   const list = (await call('GET', '/api/admin/donations')).data
   assert.deepEqual([list.paid_count, list.paid_total], [2, 200])
-  assert.deepEqual(list.donations.map(d => d.status), ['failed', 'review', 'paid', 'paid'])
+  assert.deepEqual(list.donations.map(d => d.status), ['failed', 'review', 'paid', 'pending', 'pending', 'paid'])
   r = await pay()
   Object.assign(skipcash.payments[r.data.pay_url.split('/').pop()], { statusId: 3 })
   const last = (await call('GET', '/api/admin/donations')).data.donations[0]
