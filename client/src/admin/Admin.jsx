@@ -8,6 +8,7 @@ import PagesPage from './PagesPage.jsx'
 import SettingsPage from './SettingsPage.jsx'
 import AccountPage from './AccountPage.jsx'
 import EntriesPage from './EntriesPage.jsx'
+import DonationsAdminPage from './DonationsAdminPage.jsx'
 import './admin.css'
 
 function useHashRoute() {
@@ -136,6 +137,7 @@ function AuthForm({ setup, onAuth }) {
 const NAV = [
   ['/sections', 'أقسام الصفحة الرئيسية'],
   ['/pages', 'الصفحات الفرعية'],
+  ['/donations', 'التبرعات والدفع'],
   ['/entries', 'الطلبات الواردة'],
   ['/menu', 'المنيو الرئيسية'],
   ['/settings', 'الإعدادات العامة'],
@@ -169,6 +171,7 @@ function Shell({ user, onLogout }) {
     // a link outside the account's menu opens its first part
     const path = nav.some(([p]) => p === route) ? route : nav[0][0]
     if (path === '/pages') page = <PagesPage />
+    else if (path === '/donations') page = <DonationsAdminPage />
     else if (path === '/entries') page = <EntriesPage onUnread={setUnread} />
     else if (path === '/menu') page = <MenuPage />
     else if (path === '/settings') page = <SettingsPage />

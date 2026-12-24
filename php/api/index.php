@@ -83,7 +83,9 @@ function public_sections($pageId)
     if (!$sections) return [];
     $ids = implode(',', array_map(function ($s) { return $s['id']; }, $sections));
     $items = array_map('item_row', q("SELECT * FROM section_items WHERE is_visible = 1 AND section_id IN ($ids) ORDER BY sort_order, id"));
+    $pay = hero_pay_url();
     foreach ($sections as &$s) {
+        if (in_array($s['type'], ['hero', 'campaigns', 'gift'], true) && $pay !== '' && empty($s['content']->donate_action_url)) $s['content']->donate_action_url = $pay;
         $s['items'] = array_values(array_filter($items, function ($i) use ($s) { return $i['section_id'] === $s['id']; }));
     }
     return $sections;
@@ -211,7 +213,7 @@ route('POST', '/api/install', function ($ctx) {
 route('GET', '/api/site', function () {
     $settings = get_setting('site', []);
     $menu = array_map('menu_row', q('SELECT * FROM menu_items WHERE is_visible = 1'));
-    return ['settings' => (object)$settings, 'menu' => build_tree($menu), 'sections' => public_sections(null)];
+    return ['settings' => (object)$settings, 'menu' => build_tree($menu), 'sections' => public_sections(null), 'pay_url' => hero_pay_url()];
 });
 
 // A sub-page: same header/footer data as /api/site plus the page and its own sections.
@@ -259,14 +261,14 @@ route('GET', '/api/news/:id', function ($ctx) {
         'related' => array_slice($related, 0, 3)];
 });
 
-/** The payment link set on the home page's quick-donation card (the fallback for campaigns without their own). */
+/** The fallback for sections without a payment link: the home page's quick-donation link, else the site's own /pay page. */
 function hero_pay_url()
 {
     foreach (q("SELECT * FROM sections WHERE type = 'hero' AND is_visible = 1 ORDER BY sort_order, id") as $h) {
         $hc = jparse($h['content']);
         if (!empty($hc['donate_action_url'])) return str($hc['donate_action_url']);
     }
-    return '';
+    return pay_default_url();
 }
 
 /** Every visible campaign card from the home page and visible sub-pages, grouped by section with its payment link. */
@@ -802,6 +804,8 @@ route('PUT', '/api/admin/password', function ($ctx) {
     return ['ok' => true];
 });
 
+require __DIR__ . '/payments.php'; // SkipCash: /api/pay… and /api/admin/donations
+
 // ── dispatcher ──────────────────────────────────────────────────────────────
 function send_json($status, $data)
 {
@@ -830,7 +834,7 @@ function dispatch()
         if (!eid_config()) {
             if ($path === '/api/auth/status') return send_json(200, ['needsInstall' => true, 'needsSetup' => false, 'user' => null]);
             if ($path !== '/api/install') throw new HttpError(503, 'الموقع لم يُجهَّز بعد');
-        } elseif ($path === '/api/site' || $path === '/api/gift' || $path === '/api/auth/status' || $path === '/api/auth/login' || $path === '/api/admin/entries' || strpos($path, '/api/page/') === 0) {
+        } elseif ($path === '/api/site' || $path === '/api/gift' || $path === '/api/auth/status' || $path === '/api/auth/login' || $path === '/api/admin/entries' || $path === '/api/pay' || $path === '/api/admin/donations' || strpos($path, '/api/page/') === 0) {
             eid_ensure_schema(); // creates tables on first run if config.php was written by hand
         }
 

@@ -6,11 +6,34 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const http = require('node:http')
+const crypto = require('node:crypto')
 
 const ROOT = path.join(__dirname, '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eid-php-'))
 const docroot = path.join(tmp, 'public')
 let base, token, php
+
+// A stand-in for SkipCash's API: remembers created payments and answers with whatever the test sets on them.
+const skipcash = { payments: {}, requests: [], down: false }
+const gateway = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', d => { raw += d })
+  req.on('end', () => {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)) }
+    if (skipcash.down) return send(500, { errorMessage: 'down' })
+    if (req.method === 'POST') {
+      const body = JSON.parse(raw)
+      skipcash.requests.push({ auth: req.headers.authorization, body })
+      const id = crypto.randomUUID()
+      skipcash.payments[id] = { id, statusId: 0, amount: body.Amount, transactionId: body.TransactionId, payUrl: `https://skipcash.test/pay/${id}` }
+      return send(200, { resultObj: skipcash.payments[id], returnCode: 200 })
+    }
+    const p = skipcash.payments[req.url.split('/').pop()]
+    if (req.headers.authorization !== 'client-1' || !p) return send(404, { errorMessage: 'no' })
+    send(200, { resultObj: p, returnCode: 200 })
+  })
+})
 
 const call = async (method, url, body, tok = token, header = 'Authorization') => {
   const auth = tok ? (header === 'Authorization' ? { Authorization: `Bearer ${tok}` } : { 'X-Auth-Token': tok }) : {}
@@ -25,9 +48,11 @@ const call = async (method, url, body, tok = token, header = 'Authorization') =>
 test.before(async () => {
   fs.cpSync(path.join(ROOT, 'php'), docroot, { recursive: true })
   fs.writeFileSync(path.join(docroot, 'index.html'), '<!doctype html><title>app</title>')
+  await new Promise(done => gateway.listen(0, '127.0.0.1', done))
   const port = 20000 + Math.floor(Math.random() * 20000)
-  php = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
-    env: { ...process.env, EID_TEST: '1', EID_CONFIG_FILE: path.join(tmp, 'config.php'), EID_UPLOAD_DIR: path.join(docroot, 'uploads') },
+  php = spawn('php', ['-d', 'opcache.enable=0', '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
+    env: { ...process.env, EID_TEST: '1', EID_CONFIG_FILE: path.join(tmp, 'config.php'), EID_UPLOAD_DIR: path.join(docroot, 'uploads'),
+      EID_SKIPCASH_FILE: path.join(tmp, 'skipcash.php'), EID_SKIPCASH_URL: `http://127.0.0.1:${gateway.address().port}` },
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   php.stderr.on('data', d => { if (/(Fatal|Warning|Notice|Deprecated)/.test(d)) process.stderr.write(d) })
@@ -37,7 +62,7 @@ test.before(async () => {
   }
   throw new Error('PHP server did not start')
 })
-test.after(() => { php.kill(); fs.rmSync(tmp, { recursive: true, force: true }) })
+test.after(() => { php.kill(); gateway.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
 
 test('first-run installer', async () => {
   let r = await call('GET', '/api/auth/status', undefined, null)
@@ -534,6 +559,105 @@ test('PDF upload', async () => {
   assert.equal(r.status, 400)
 })
 
+test('SkipCash payments', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = (mode, over = {}) => {
+    const c = { mode, client_id: 'client-1', key_id: 'key-1', key_secret: 'secret-1', webhook_key: 'hook-1', ...over }
+    fs.writeFileSync(file, `<?php\nreturn [${Object.entries(c).map(([k, v]) => `'${k}' => '${v}'`).join(', ')}];\n`)
+  }
+  const hero = async headers => (await (await fetch(base + '/api/site', { headers })).json()).sections.find(s => s.type === 'hero').content.donate_action_url
+  const gw = async () => (await call('GET', '/api/admin/donations')).data.gateway
+  const donor = { first_name: 'أحمد', last_name: 'علي, #1', phone: '٥٥٥٥ 1234', amount: 100 }
+  const pay = (over = {}) => call('POST', '/api/pay', { ...donor, ...over }, null)
+  const status = qs => call('GET', `/api/pay/status?${qs}`, undefined, null)
+  const sign = (b, key = 'hook-1') => crypto.createHmac('sha256', key).update(['PaymentId', 'Amount', 'StatusId', 'TransactionId', 'VisaId'].filter(k => b[k]).map(k => `${k}=${b[k]}`).join(',')).digest('base64')
+  const hook = async (b, key) => (await fetch(base + '/api/pay/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: sign(b, key) }, body: JSON.stringify(b) })).status
+
+  // off, broken, incomplete and sandbox settings never open payments to visitors, nor break the site
+  assert.equal(await hero(), '')
+  assert.equal((await gw()).state, 'missing')
+  assert.equal((await pay()).status, 503)
+  fs.writeFileSync(file, "<?php return ['mode' => 'live;")
+  assert.equal(await hero(), '')
+  assert.equal((await gw()).state, 'broken')
+  config('live', { webhook_key: '' })
+  assert.deepEqual((await gw()).missing, ['webhook_key'])
+  assert.equal((await pay()).status, 503)
+  config('sandbox')
+  assert.equal(await hero(), '')
+  assert.equal((await pay()).status, 503)
+  assert.equal(await hero({ Cookie: 'eid_pay_test=1' }), '/pay', 'the owner can test')
+  config('live')
+  assert.equal(await hero(), '/pay')
+  const groups = (await call('GET', '/api/donations', undefined, null)).data.donations
+  assert.equal(groups[0].donate_action_url, '/pay')
+  assert.ok(!JSON.stringify((await call('GET', '/api/admin/donations')).data).includes('secret-1'), 'keys stay on the server')
+
+  // creating a payment
+  const [a, b] = groups[0].items
+  const items = [{ id: a.id, amount: 60 }, { id: 'general:زكاة', amount: 40 }]
+  assert.equal((await pay({ items: [{ id: a.id, amount: 1 }] })).status, 400, 'lines must add up to the total')
+  assert.equal((await pay({ items: [{ id: a.id, amount: 160 }, { id: b.id, amount: -60 }] })).status, 400)
+  assert.equal((await pay({ items: [{ id: 999999, amount: 100 }] })).status, 404)
+  assert.equal((await pay({ amount: 0 })).status, 400)
+  assert.equal((await pay({ type: 'monthly' })).status, 400)
+  assert.equal((await pay({ phone: '01001234567' })).status, 400, 'a foreign number needs its country code')
+  assert.equal(skipcash.requests.length, 0)
+  let r = await pay({ items })
+  assert.equal(r.status, 200)
+  assert.match(r.data.pay_url, /^https:\/\/skipcash\.test\/pay\//)
+  const { auth, body } = skipcash.requests[0]
+  assert.deepEqual([body.Amount, body.FirstName, body.LastName, body.Phone, body.TransactionId], ['100.00', 'أحمد', 'علي', '+97455551234', r.data.ref])
+  assert.equal(auth, crypto.createHmac('sha256', 'secret-1').update(['Uid', 'KeyId', 'Amount', 'FirstName', 'LastName', 'Phone', 'Email', 'TransactionId'].map(k => `${k}=${body[k]}`).join(',')).digest('base64'))
+  assert.match(body.WebhookUrl, /^https:.*\/api\/pay\/webhook$/)
+  const ref = r.data.ref
+  const id = r.data.pay_url.split('/').pop()
+
+  // webhook: only a valid signature counts, and paid is final
+  const ev = { PaymentId: id, Amount: '100.00', StatusId: 2, TransactionId: ref, Custom1: null, VisaId: 'v1' }
+  assert.equal(await hook(ev, 'wrong'), 401)
+  assert.equal((await status(`ref=${ref}`)).data.status, 'pending')
+  assert.equal(await hook({ ...ev, StatusId: 4, PaymentId: crypto.randomUUID() }), 200)
+  assert.equal(await hook(ev), 200, 'paid after a failed try')
+  assert.equal(await hook({ ...ev, StatusId: 3 }), 200)
+  assert.equal(await hook({ ...ev, TransactionId: 'EIDUNKNOWN' }), 200)
+  r = await status(`id=${id}`)
+  assert.equal(r.data.status, 'paid')
+  assert.equal(r.data.items.length, 2)
+  assert.ok(!JSON.stringify(r.data).includes('5555'), 'no personal details')
+
+  // no webhook: the return page asks SkipCash, also when a retry gave the payment a new id
+  r = await pay()
+  const id2 = r.data.pay_url.split('/').pop()
+  assert.equal((await status(`id=${id2}`)).data.status, 'pending')
+  const retry = crypto.randomUUID()
+  skipcash.payments[retry] = { ...skipcash.payments[id2], id: retry, statusId: 2, visaId: 'v2' }
+  assert.equal((await status(`id=${retry}`)).data.status, 'paid')
+  // someone else's paid payment doesn't pay for this donation
+  r = await pay()
+  assert.equal((await status(`ref=${r.data.ref}&id=${retry}`)).data.status, 'pending')
+  // an amount that differs is kept for review
+  const id3 = r.data.pay_url.split('/').pop()
+  Object.assign(skipcash.payments[id3], { statusId: 2, amount: '1.00' })
+  assert.equal((await status(`id=${id3}`)).data.status, 'pending')
+  assert.equal((await status(`id=${crypto.randomUUID()}`)).status, 404)
+
+  skipcash.down = true
+  assert.equal((await pay()).status, 502)
+  skipcash.down = false
+
+  // admin
+  assert.equal((await call('GET', '/api/admin/donations', undefined, null)).status, 401)
+  const list = (await call('GET', '/api/admin/donations')).data
+  assert.deepEqual([list.paid_count, list.paid_total], [2, 200])
+  assert.deepEqual(list.donations.map(d => d.status), ['failed', 'review', 'paid', 'paid'])
+  r = await pay()
+  Object.assign(skipcash.payments[r.data.pay_url.split('/').pop()], { statusId: 3 })
+  const last = (await call('GET', '/api/admin/donations')).data.donations[0]
+  assert.equal((await call('POST', `/api/admin/donations/${last.id}/check`)).data.status, 'canceled')
+  fs.rmSync(file)
+})
+
 test('settings, upload, accounts, password', async () => {
   const s = (await call('GET', '/api/admin/settings')).data
   s.phone = '+974 1111 2222'
@@ -587,7 +711,7 @@ test('roles: a manager adds editors who edit only the content of their menu item
   const mine = all.filter(p => pagesUnder.includes(p.slug)).map(p => p.id).sort()
   assert.deepEqual([...r.data.user.scope.pages].sort(), mine, 'a group gives every page under it')
 
-  for (const url of ['/api/admin/menu', '/api/admin/settings', '/api/admin/admins', '/api/admin/entries', '/api/admin/access-menu']) {
+  for (const url of ['/api/admin/menu', '/api/admin/settings', '/api/admin/admins', '/api/admin/entries', '/api/admin/donations', '/api/admin/access-menu']) {
     assert.equal((await call('GET', url, undefined, ed)).status, 403, url)
   }
   assert.deepEqual((await call('GET', '/api/admin/pages', undefined, ed)).data.map(p => p.id).sort(), mine)
