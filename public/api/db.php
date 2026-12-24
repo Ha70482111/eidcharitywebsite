@@ -87,6 +87,7 @@ function eid_ddl($dialect)
         'login_attempts' => "id $pk, ip VARCHAR(64) NOT NULL, attempted_at INT NOT NULL",
         'form_entries' => "id $pk, section_id INT NOT NULL, form_name VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', is_read TINYINT NOT NULL DEFAULT 0, ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
         'donations' => "id $pk, ref VARCHAR(40) NOT NULL UNIQUE, payment_id VARCHAR(40) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'pending', is_test TINYINT NOT NULL DEFAULT 0, amount DECIMAL(12,2) NOT NULL, name VARCHAR(130) NOT NULL DEFAULT '', phone VARCHAR(20) NOT NULL DEFAULT '', email VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', paid_at VARCHAR(30) NULL, visa_id VARCHAR(64) NOT NULL DEFAULT '', card_type VARCHAR(40) NOT NULL DEFAULT '', ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
+        'receipt_series' => "series VARCHAR(20) NOT NULL PRIMARY KEY, last_no INT NOT NULL DEFAULT 0",
     ];
     $out = [];
     foreach ($tables as $name => $cols) $out[] = "CREATE TABLE IF NOT EXISTS $name ($cols)$tail";
@@ -102,6 +103,7 @@ function eid_ensure_schema(PDO $pdo = null)
     $n = (int)q('SELECT COUNT(*) AS n FROM sections', [], $pdo)[0]['n'];
     $m = (int)q("SELECT COUNT(*) AS m FROM settings WHERE k = 'site'", [], $pdo)[0]['m'];
     if ($n === 0 && $m === 0) eid_seed($pdo);
+    foreach (['receipt_no' => 'VARCHAR(30) NULL', 'receipt_mails' => 'INT NOT NULL DEFAULT 0', 'receipt_mailed_at' => 'VARCHAR(30) NULL'] as $col => $def) eid_add_column($pdo, 'donations', $col, $def);
     eid_import_pages($pdo);
     eid_import_pages($pdo, 'pages_imported_2', ['success-stories']);
     eid_import_donations($pdo);
@@ -175,7 +177,11 @@ function eid_add_column(PDO $pdo, $table, $column, $def)
     try {
         $pdo->query("SELECT $column FROM $table LIMIT 1");
     } catch (PDOException $e) {
-        $pdo->exec("ALTER TABLE $table ADD COLUMN $column $def");
+        try {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN $column $def");
+        } catch (PDOException $e) {
+            $pdo->query("SELECT $column FROM $table LIMIT 1"); // fine if another request has just added it
+        }
     }
 }
 
