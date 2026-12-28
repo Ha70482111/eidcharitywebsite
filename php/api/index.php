@@ -762,6 +762,7 @@ route('PUT', '/api/admin/password', function ($ctx) {
 require __DIR__ . '/payments.php'; // SkipCash: /api/pay… and /api/admin/donations
 require __DIR__ . '/receipts.php'; // numbered receipts for paid donations: page, e-mail, settings
 require __DIR__ . '/reports.php'; // donation reports in /admin#/donations
+require __DIR__ . '/donors.php'; // donor accounts: /api/account…
 
 // ── dispatcher ──────────────────────────────────────────────────────────────
 function send_json($status, $data)
@@ -793,7 +794,7 @@ function dispatch()
             if ($path !== '/api/install') throw new HttpError(503, 'الموقع لم يُجهَّز بعد');
         } elseif ($path === '/api/site' || $path === '/api/gift' || $path === '/api/auth/status' || $path === '/api/admin/entries' || $path === '/api/pay' || $path === '/api/admin/donations' || strpos($path, '/api/page/') === 0) {
             eid_ensure_schema(); // creates tables on first run if config.php was written by hand
-        } elseif (strpos($path, '/api/pay/') === 0) {
+        } elseif (strpos($path, '/api/pay/') === 0 || strpos($path, '/api/account') === 0) {
             eid_ensure_schema(); // SkipCash's webhook may be the first request after an update
         }
 

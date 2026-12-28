@@ -231,7 +231,8 @@ function pay_refresh($paymentId)
 route('GET', '/api/pay', function () {
     $menu = array_map('menu_row', q('SELECT * FROM menu_items WHERE is_visible = 1'));
     return ['settings' => (object)get_setting('site', []), 'menu' => build_tree($menu),
-        'pay' => ['enabled' => pay_enabled(), 'test' => pay_config()['mode'] !== 'live']];
+        'pay' => ['enabled' => pay_enabled(), 'test' => pay_config()['mode'] !== 'live'],
+        'donor' => ($d = donor_current()) ? donor_row($d) : null];
 });
 
 route('POST', '/api/pay', function ($ctx) {
@@ -260,9 +261,10 @@ route('POST', '/api/pay', function ($ctx) {
     }
 
     $ref = 'EID' . strtoupper(bin2hex(random_bytes(10)));
-    $row = q('INSERT INTO donations (ref, status, is_test, amount, name, phone, email, created_at, ip, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    $donor = donor_current(); // null: a guest
+    $row = q('INSERT INTO donations (ref, status, is_test, amount, name, phone, email, created_at, ip, donor_id, guest_key, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [$ref, 'pending', $c['mode'] === 'live' ? 0 : 1, pay_money($total), "$first $last", $phone, $email, gmdate('c'), $ip,
-            jenc(['items' => $items, 'gift' => $gift, 'lang' => ($b['lang'] ?? '') === 'en' ? 'en' : 'ar'])]);
+            $donor ? (int)$donor['id'] : null, $donor ? null : donor_guest_key(), jenc(['items' => $items, 'gift' => $gift, 'lang' => ($b['lang'] ?? '') === 'en' ? 'en' : 'ar'])]);
 
     $host = preg_replace('/[^A-Za-z0-9.:\-]/', '', $_SERVER['HTTP_HOST'] ?? '');
     $data = ['Uid' => uuid4(), 'KeyId' => $c['key_id'], 'Amount' => pay_money($total), 'FirstName' => $first, 'LastName' => $last, 'Phone' => $phone,
@@ -300,7 +302,8 @@ route('GET', '/api/pay/status', function () {
         $d = donation_by('ref', $d['ref']);
     }
     $c = jparse($d['content']);
-    return ['ref' => $d['ref'], 'status' => $d['status'] === 'review' ? 'pending' : $d['status'], 'test' => (bool)(int)$d['is_test'],
+    $donor = donor_current();
+    return ['ref' => $d['ref'], 'in_account' => $donor && (int)$d['donor_id'] === (int)$donor['id'], 'status' => $d['status'] === 'review' ? 'pending' : $d['status'], 'test' => (bool)(int)$d['is_test'],
         'amount' => (float)$d['amount'], 'items' => $c['items'] ?? [], 'receipt_no' => $d['status'] === 'paid' ? $d['receipt_no'] : null,
         'paid_at' => $d['paid_at'], 'receipt_mailed' => $d['receipt_mailed_at'] !== null, 'gift_card' => $c['gift']['card'] ?? ''];
 });

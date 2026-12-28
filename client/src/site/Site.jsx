@@ -7,6 +7,7 @@ import NewsPage from './NewsPage.jsx'
 import CartPage, { CartButton, CartToast } from './CartPage.jsx'
 import PayPage, { PayResult } from './PayPage.jsx'
 import ReceiptPage from './ReceiptPage.jsx'
+import AccountPage, { AccountButton } from './AccountPage.jsx'
 import GiftPage, { GiftCardView } from './GiftPage.jsx'
 import { ChevDown, Phone, Mail, Pin, SOCIAL_ICONS, SOCIAL_OPTIONS, M, G, N } from '../shared/icons.jsx'
 import './site.css'
@@ -33,8 +34,10 @@ const payPage = /^\/pay\/?$/.test(window.location.pathname)
 const payResult = /^\/pay\/result\/?$/.test(window.location.pathname)
 // The printable receipt of a paid donation lives at /pay/receipt?ref=… and shows without the site's header and footer.
 const payReceipt = /^\/pay\/receipt\/?$/.test(window.location.pathname)
-const apiUrl = payReceipt ? `/api/pay/receipt?ref=${encodeURIComponent(new URLSearchParams(window.location.search).get('ref') || '')}` : pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : '/api/site'
-const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult || payReceipt)
+// The donor's own account and donations live at /account.
+const accountPage = /^\/account\/?$/.test(window.location.pathname)
+const apiUrl = payReceipt ? `/api/pay/receipt?ref=${encodeURIComponent(new URLSearchParams(window.location.search).get('ref') || '')}` : pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : accountPage ? '/api/account' : '/api/site'
+const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult || payReceipt || accountPage)
 
 // The header's donate button opens the donations page unless another link was set in the admin.
 // The old default logo (/logo.jpg) is replaced by the brand SVG; a logo uploaded in /admin still wins.
@@ -82,7 +85,7 @@ export default function Site() {
       const cn = data.campaign?.content?.name || data.news?.content?.title
       const dt = data.settings.donations_title
       const gt = data.gift?.content?.title
-      const page = payPage || payResult ? (lang === 'en' ? 'Complete your donation' : 'إتمام التبرع') : cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
+      const page = accountPage ? (lang === 'en' ? 'My account' : 'حسابي') : payPage || payResult ? (lang === 'en' ? 'Complete your donation' : 'إتمام التبرع') : cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
       document.title = page ? `${page} | ${site}` : site
     }
   }, [data, lang])
@@ -119,8 +122,9 @@ export default function Site() {
           {giftPage && data.gift && <GiftPage data={data} />}
           {giftCard && data.gift && <GiftCardView />}
           {cartPage && !data.notFound && <CartPage fallbackPay={data.pay_url || ''} />}
-          {payPage && data.pay && <PayPage pay={data.pay} />}
-          {payResult && data.pay && <PayResult />}
+          {payPage && data.pay && <PayPage pay={data.pay} initialDonor={data.donor || null} />}
+          {payResult && data.pay && <PayResult donor={data.donor || null} />}
+          {accountPage && data.account && <AccountPage initial={data.account} />}
           {(cartPage ? [] : data.sections || []).map(s => {
             const C = SECTION_COMPONENTS[s.type]
             return C ? <C key={s.id} section={s} content={s.content || {}} items={(s.items || []).map(i => ({ ...i.content, _id: i.id }))} /> : null
@@ -297,6 +301,7 @@ function Header({ menu }) {
         </nav>
 
         <div className="ec-header-end">
+          <AccountButton />
           <CartButton />
           <div className="ec-desktop-donate">
             <a className="ec-btn-primary" href={donateHref(settings)} style={{ padding: '13px 36px', fontSize: 16 }}>{t(settings.donate_label) || 'تبرع الآن'}</a>

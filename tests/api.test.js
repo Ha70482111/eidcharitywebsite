@@ -923,3 +923,135 @@ test('settings, upload, accounts, password', async () => {
   assert.equal(r.status, 200)
   assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
 })
+
+test('donor accounts', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  config('live')
+  const mailFile = path.join(tmp, 'mail.txt')
+  fs.rmSync(mailFile, { force: true })
+  const link = (kind, to) => {
+    const raw = fs.readFileSync(mailFile, 'utf8').split('=====\n').filter(m => m.includes(`To: ${to}`)).at(-1) || ''
+    const text = raw.split(/Content-Transfer-Encoding: base64\r?\n\r?\n/).slice(1).map(p => Buffer.from(p.split('--eid-')[0], 'base64').toString()).join('\n')
+    return (new RegExp(`/account#${kind}=([\\w.-]+)`).exec(text) || [])[1]
+  }
+  // a browser: keeps the cookies it is given
+  const browser = () => {
+    const jar = {}
+    const go = async (method, url, body) => {
+      const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') }, body: body && JSON.stringify(body) })
+      for (const c of res.headers.getSetCookie()) {
+        assert.match(c, /HttpOnly/i)
+        assert.match(c, /SameSite=Lax/i)
+        const [, k, v] = /^([^=]+)=([^;]*)/.exec(c)
+        if (v === '' || v === 'deleted') delete jar[k]; else jar[k] = decodeURIComponent(v)
+      }
+      return { status: res.status, data: await res.json().catch(() => null) }
+    }
+    go.jar = jar
+    go.donate = async (over = {}) => {
+      const r = await go('POST', '/api/pay', { first_name: 'هدى', last_name: 'سالم', phone: '55550001', amount: 10, ...over })
+      assert.equal(r.status, 200, r.data.error)
+      const id = r.data.pay_url.split('/').pop()
+      skipcash.payments[id].statusId = 2
+      return (await go('GET', `/api/pay/status?id=${id}`)).data
+    }
+    go.refs = async () => (await go('GET', '/api/account')).data.account.donations.map(d => d.ref)
+    return go
+  }
+  const huda = { first_name: 'هدى', last_name: 'سالم', phone: '55550001', email: 'Huda@Example.com', password: 'huda-pass-1' }
+
+  // guests still donate with no account, and nobody signed in sees nothing
+  const a = browser()
+  assert.deepEqual((await a('GET', '/api/account')).data.account, { donor: null, donations: [] })
+  const old = await browser().donate({ email: 'huda@example.com', amount: 70 }) // another device, before the account
+  const guest = await a.donate({ amount: 20 })
+  assert.equal(guest.status, 'paid')
+  assert.equal(guest.in_account, false)
+  const neighbour = await a.donate({ amount: 5, phone: '55559999' }) // someone else on the same device
+
+  // registering: checks, then this browser's own donation is there but the other two are not
+  for (const bad of [{ password: 'short' }, { email: 'nope' }, { phone: '12' }, { first_name: ' ' }]) assert.equal((await a('POST', '/api/account/register', { ...huda, ...bad })).status, 400)
+  let r = await a('POST', '/api/account/register', huda)
+  assert.equal(r.status, 200, r.data.error)
+  assert.deepEqual(r.data.donor, { first_name: 'هدى', last_name: 'سالم', phone: '+97455550001', email: 'huda@example.com', verified: false })
+  assert.deepEqual(r.data.donations.map(d => d.ref), [guest.ref])
+  assert.equal((await browser()('POST', '/api/account/register', huda)).status, 409)
+  assert.ok(!JSON.stringify(r.data).includes('password'))
+
+  // donating while signed in goes to the account, with its receipt
+  const mine = await a.donate({ amount: 30 })
+  assert.equal(mine.in_account, true)
+  assert.equal((await a('GET', '/api/pay')).data.donor.email, 'huda@example.com')
+  r = (await a('GET', '/api/account')).data.account.donations
+  assert.deepEqual(r.map(d => [d.ref, d.amount, d.status, d.receipt_no]), [[mine.ref, 30, 'paid', mine.receipt_no], [guest.ref, 20, 'paid', guest.receipt_no]])
+
+  // the e-mail's earlier donations need the link and the account's own sign-in
+  const verify = link('verify', 'huda@example.com')
+  assert.ok(verify)
+  assert.equal((await browser()('POST', '/api/account/verify', { token: verify })).status, 401)
+  const other = browser()
+  await other('POST', '/api/account/register', { ...huda, email: 'other@example.com', phone: '55550002' })
+  assert.equal((await other('POST', '/api/account/verify', { token: verify })).status, 400)
+  assert.deepEqual(await other.refs(), [])
+  assert.equal((await a('POST', '/api/account/verify', { token: verify + 'x' })).status, 400)
+  r = await a('POST', '/api/account/verify', { token: verify })
+  assert.equal(r.data.donor.verified, true)
+  assert.deepEqual(r.data.donations.map(d => d.ref).sort(), [old.ref, guest.ref, mine.ref].sort())
+  assert.ok(!(await a.refs()).includes(neighbour.ref))
+
+  // donor and admin sign-ins are separate
+  assert.equal((await call('GET', '/api/admin/donations', undefined, a.jar.eid_donor)).status, 401)
+  const mixed = browser()
+  mixed.jar.eid_donor = token
+  assert.equal((await mixed('GET', '/api/account')).data.account.donor, null)
+  mixed.jar.eid_donor = verify // nor does an e-mailed token open a session
+  assert.equal((await mixed('GET', '/api/account')).data.account.donor, null)
+
+  // changing the e-mail needs the password and a new confirmation
+  const same = { ...huda, email: 'huda@example.com', password: '' }
+  assert.equal((await a('PUT', '/api/account', { ...same, first_name: 'هدي' })).data.donor.first_name, 'هدي')
+  assert.equal((await a('PUT', '/api/account', { ...same, email: 'new@example.com' })).status, 400)
+  assert.equal((await a('PUT', '/api/account', { ...same, email: 'other@example.com', password: 'huda-pass-1' })).status, 409)
+  r = await a('PUT', '/api/account', { ...same, email: 'new@example.com', password: 'huda-pass-1' })
+  assert.deepEqual([r.data.donor.email, r.data.donor.verified], ['new@example.com', false])
+  assert.equal((await a('POST', '/api/account/verify', { token: verify })).status, 400, 'the link of the old e-mail')
+
+  // a new password signs the other devices out
+  const phone = browser()
+  assert.equal((await phone('POST', '/api/account/login', { email: 'NEW@example.com', password: 'huda-pass-1' })).status, 200)
+  assert.equal((await a('PUT', '/api/account/password', { current: 'wrong', password: 'huda-pass-2' })).status, 400)
+  assert.equal((await a('PUT', '/api/account/password', { current: 'huda-pass-1', password: 'huda-pass-2' })).status, 200)
+  assert.equal((await phone('GET', '/api/account')).data.account.donor, null)
+  assert.equal((await a.refs()).length, 3)
+
+  // forgotten password: same answer for unknown e-mails, one use per link
+  assert.equal((await phone('POST', '/api/account/forgot', { email: 'nobody@example.com' })).status, 200)
+  assert.equal(link('reset', 'nobody@example.com'), undefined)
+  assert.equal((await phone('POST', '/api/account/forgot', { email: 'new@example.com' })).status, 200)
+  const reset = link('reset', 'new@example.com')
+  assert.equal((await phone('POST', '/api/account/reset', { token: reset, password: 'short' })).status, 400)
+  r = await phone('POST', '/api/account/reset', { token: reset, password: 'huda-pass-3' })
+  assert.deepEqual([r.status, r.data.donor.verified, r.data.donations.length], [200, true, 3])
+  assert.equal((await phone('POST', '/api/account/reset', { token: reset, password: 'huda-pass-4' })).status, 400)
+  assert.equal((await a('GET', '/api/account')).data.account.donor, null)
+
+  // signing out clears both cookies; sandbox donations never mix with real ones
+  assert.equal((await phone('POST', '/api/account/logout', {})).status, 200)
+  assert.deepEqual(phone.jar, {})
+  assert.equal((await phone('PUT', '/api/account', same)).status, 401)
+  config('sandbox')
+  await phone('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })
+  assert.equal((await phone.refs()).length, 3, 'a visitor still sees the real ones')
+  phone.jar.eid_pay_test = '1'
+  assert.deepEqual(await phone.refs(), [])
+  assert.equal((await phone.donate()).in_account, true)
+  assert.equal((await phone.refs()).length, 1)
+
+  // guessing passwords is stopped, without locking the admin's login
+  const thief = browser()
+  for (let i = 0; i < 10; i++) assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'x' + i })).status, 401)
+  assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })).status, 429)
+  assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
+  fs.rmSync(file)
+})
