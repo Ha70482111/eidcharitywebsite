@@ -91,7 +91,7 @@ export const SECTION_TYPES = {
       f('image', 'الصورة', 'image', { help: 'لو تركتها فارغة تظهر رسمة توضيحية حسب نوع الحالة.' }),
       f('ai_image', 'الصورة مولّدة بالذكاء الاصطناعي (يظهر تنبيه عليها)', 'bool'),
       bi('details', 'تفاصيل الحالة (تظهر في صفحتها)', 'textarea')] },
-    defaults: () => ({ content: { anchor: 'cases', bg: 'cream', title: b('حالات تراحم', 'Tarahum Cases'), subtitle: b('', ''), home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500' }, items: [] }),
+    defaults: () => ({ content: { anchor: 'cases', bg: 'warm', title: b('حالات تراحم', 'Tarahum Cases'), subtitle: b('', ''), home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500' }, items: [] }),
   },
 
   centers: {

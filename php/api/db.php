@@ -123,6 +123,24 @@ function eid_ensure_schema(PDO $pdo = null)
     eid_swap_about_columns($pdo);
     eid_update_org_details($pdo);
     eid_add_cases($pdo);
+    eid_cases_background($pdo);
+}
+
+/** One-time pass: the cases section was added with the same background as the gift section under it; it becomes warm grey unless the owner has changed it. */
+function eid_cases_background(PDO $pdo)
+{
+    if (q("SELECT k FROM settings WHERE k = 'cases_bg'", [], $pdo)) return;
+    try {
+        q("INSERT INTO settings (k, v) VALUES ('cases_bg', ?)", [json_encode(gmdate('c'))], $pdo);
+    } catch (PDOException $e) {
+        return; // another request is doing it right now
+    }
+    foreach (q("SELECT id, content FROM sections WHERE type = 'cases'", [], $pdo) as $s) {
+        $c = jparse($s['content']);
+        if (($c['bg'] ?? '') !== 'cream') continue;
+        $c['bg'] = 'warm';
+        q('UPDATE sections SET content = ? WHERE id = ?', [jenc($c), (int)$s['id']], $pdo);
+    }
 }
 
 /**

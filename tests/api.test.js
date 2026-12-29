@@ -400,6 +400,24 @@ test('existing database is upgraded once, without touching its content', () => {
   assert.deepEqual([res.owner.role, Number(res.owner.is_active)], ['manager', 1], 'existing accounts become managers')
 })
 
+test('the cases section gets its own background once', () => {
+  const script = `define('X', 1); class HttpError extends Exception {} require '${path.join(ROOT, 'php/api/db.php')}';
+    eid_ensure_schema();
+    $bg = function ($set = null) {
+      $r = q("SELECT id, content FROM sections WHERE type = 'cases'")[0];
+      $c = jparse($r['content']);
+      if ($set) q('UPDATE sections SET content = ? WHERE id = ?', [jenc(['bg' => $set] + $c), (int)$r['id']]);
+      return [$c['bg'], $c['title']['ar']];
+    };
+    $out = [$bg('cream')];
+    q("DELETE FROM settings WHERE k = 'cases_bg'"); // as on the live site
+    eid_ensure_schema(); $out[] = $bg('cream');
+    eid_ensure_schema(); $out[] = $bg(); // the owner's own choice after it
+    echo json_encode($out);`
+  const out = require('node:child_process').execFileSync('php', ['-r', script], { env: { ...process.env, EID_DB_DRIVER: 'sqlite', EID_SQLITE_FILE: path.join(tmp, 'cases-bg.sqlite') } })
+  assert.deepEqual(JSON.parse(out), [['warm', 'حالات تراحم'], ['warm', 'حالات تراحم'], ['cream', 'حالات تراحم']])
+})
+
 test('a database linked before the success-stories page gets it once', () => {
   const file = path.join(tmp, 'linked.sqlite')
   const script = `
