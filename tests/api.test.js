@@ -2,7 +2,7 @@
 // Starts PHP's built-in server with SQLite (instead of MySQL) in a temporary folder.
 const test = require('node:test')
 const assert = require('node:assert')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -48,9 +48,11 @@ const call = async (method, url, body, tok = token, header = 'Authorization') =>
 test.before(async () => {
   fs.cpSync(path.join(ROOT, 'php'), docroot, { recursive: true })
   fs.writeFileSync(path.join(docroot, 'index.html'), '<!doctype html><title>app</title>')
+  // stands in for the mail server: keeps every message, or refuses them while the file mail-down exists
+  fs.writeFileSync(path.join(tmp, 'sendmail.sh'), `#!/bin/sh\n[ -e '${tmp}/mail-down' ] && exit 1\ncat >> '${tmp}/mail.txt'\necho '=====' >> '${tmp}/mail.txt'\n`, { mode: 0o755 })
   await new Promise(done => gateway.listen(0, '127.0.0.1', done))
   const port = 20000 + Math.floor(Math.random() * 20000)
-  php = spawn('php', ['-d', 'opcache.enable=0', '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
+  php = spawn('php', ['-d', 'opcache.enable=0', '-d', `sendmail_path=${path.join(tmp, 'sendmail.sh')}`, '-S', `127.0.0.1:${port}`, '-t', docroot, path.join(ROOT, 'tools/php-router.php')], {
     env: { ...process.env, EID_TEST: '1', EID_CONFIG_FILE: path.join(tmp, 'config.php'), EID_UPLOAD_DIR: path.join(docroot, 'uploads'),
       EID_SKIPCASH_FILE: path.join(tmp, 'skipcash.php'), EID_SKIPCASH_URL: `http://127.0.0.1:${gateway.address().port}` },
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -430,6 +432,29 @@ test('a database linked before the success-stories page gets it once', () => {
   assert.equal(res.group, 0, 'no extra menu group on the second pass')
 })
 
+test('sample contact and licence texts are replaced once, the owner\'s own stay', () => {
+  const script = `
+    require ${JSON.stringify(path.join(ROOT, 'php/api/db.php'))};
+    eid_ensure_schema();
+    $old = ['phone' => '+974 4000 0000', 'email' => 'owner@example.org', 'license' => ['ar' => 'مرخصة من وزارة التنمية الاجتماعية والأسرة — دولة قطر | رقم الترخيص: 001/2010', 'en' => 'Licensed by Ministry of Social Development & Family — Qatar | License No: 001/2010']];
+    q("UPDATE settings SET v = ? WHERE k = 'site'", [jenc($old)]);
+    q("UPDATE sections SET content = ? WHERE id = 1", [jenc(['secure_note' => ['ar' => 'دفع آمن — مرخص من وزارة التنمية الاجتماعية والأسرة'], 'n' => 'رقم الترخيص: KH/2024/012'])]);
+    q("DELETE FROM settings WHERE k = 'org_details_updated'");
+    eid_ensure_schema();
+    $site = jparse(q("SELECT v FROM settings WHERE k = 'site'")[0]['v']);
+    $sec = jparse(q("SELECT content FROM sections WHERE id = 1")[0]['content']);
+    q("UPDATE settings SET v = ? WHERE k = 'site'", [jenc($old)]);
+    eid_ensure_schema();
+    echo json_encode([$site, $sec, jparse(q("SELECT v FROM settings WHERE k = 'site'")[0]['v'])['phone']]);`
+  const out = require('node:child_process').execFileSync('php', ['-r', script], { env: { ...process.env, EID_DB_DRIVER: 'sqlite', EID_SQLITE_FILE: path.join(tmp, 'org.sqlite') } })
+  const [site, sec, again] = JSON.parse(out)
+  assert.deepEqual([site.phone, site.email], ['+974 4040 5555', 'owner@example.org'])
+  assert.equal(site.license.ar, 'مرخصة من هيئة تنظيم الأعمال الخيرية — دولة قطر | رقم قيد المنشأة: 00005903')
+  assert.equal(site.license.en, 'Licensed by the Regulatory Authority for Charitable Activities — Qatar | Establishment Registration No: 00005903')
+  assert.deepEqual(sec, { secure_note: { ar: 'دفع آمن — مرخص من هيئة تنظيم الأعمال الخيرية' }, n: 'رقم الترخيص: KH/2024/012' })
+  assert.equal(again, '+974 4000 0000', 'runs once')
+})
+
 test('volunteer and partnership pages with forms', async () => {
   const site = (await call('GET', '/api/site', undefined, null)).data
   const join = site.sections.find(s => s.type === 'join')
@@ -607,6 +632,11 @@ test('SkipCash payments', async () => {
   assert.equal(r.status, 200)
   assert.match(r.data.pay_url, /^https:\/\/skipcash\.test\/pay\//)
   const { auth, body } = skipcash.requests[0]
+  const r0 = await pay({ items: [{ id: a.id, amount: 60 }, { id: 'general', amount: 40 }], category: 'مشروع | تبرع عام' })
+  const lines = (await status(`ref=${r0.data.ref}`)).data.items.map(i => i.name)
+  assert.equal(lines[1], 'تبرع عام', 'not the names of the whole cart')
+  const r1 = await pay({ category: 'تبرع عام' })
+  assert.equal((await status(`ref=${r1.data.ref}`)).data.items[0].name, 'تبرع عام')
   assert.deepEqual([body.Amount, body.FirstName, body.LastName, body.Phone, body.TransactionId], ['100.00', 'أحمد', 'علي', '+97455551234', r.data.ref])
   assert.equal(auth, crypto.createHmac('sha256', 'secret-1').update(['Uid', 'KeyId', 'Amount', 'FirstName', 'LastName', 'Phone', 'Email', 'TransactionId'].map(k => `${k}=${body[k]}`).join(',')).digest('base64'))
   assert.match(body.WebhookUrl, /^https:.*\/api\/pay\/webhook$/)
@@ -650,12 +680,222 @@ test('SkipCash payments', async () => {
   assert.equal((await call('GET', '/api/admin/donations', undefined, null)).status, 401)
   const list = (await call('GET', '/api/admin/donations')).data
   assert.deepEqual([list.paid_count, list.paid_total], [2, 200])
-  assert.deepEqual(list.donations.map(d => d.status), ['failed', 'review', 'paid', 'paid'])
+  assert.deepEqual(list.donations.map(d => d.status), ['failed', 'review', 'paid', 'pending', 'pending', 'paid'])
   r = await pay()
   Object.assign(skipcash.payments[r.data.pay_url.split('/').pop()], { statusId: 3 })
   const last = (await call('GET', '/api/admin/donations')).data.donations[0]
   assert.equal((await call('POST', `/api/admin/donations/${last.id}/check`)).data.status, 'canceled')
   fs.rmSync(file)
+})
+
+test('donation receipts', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  const mails = () => {
+    const f = path.join(tmp, 'mail.txt')
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('=====\n').filter(Boolean).map(raw => ({
+      raw, text: raw.split(/Content-Transfer-Encoding: base64\r?\n\r?\n/).slice(1).map(p => Buffer.from(p.split('--eid-')[0], 'base64').toString()).join('\n'),
+    })) : []
+  }
+  const cookie = { 'Content-Type': 'application/json', Cookie: 'eid_pay_test=1' }
+  const start = async (over = {}) => {
+    const res = await fetch(base + '/api/pay', { method: 'POST', headers: cookie, body: JSON.stringify({ first_name: 'سارة', last_name: 'محمد', phone: '55551234', amount: 250, ...over }) })
+    const d = await res.json()
+    assert.equal(res.status, 200, d.error)
+    return { ref: d.ref, id: d.pay_url.split('/').pop() }
+  }
+  const status = async p => (await call('GET', `/api/pay/status?id=${p.id}`, undefined, null)).data
+  const donate = async over => {
+    const p = await start(over)
+    skipcash.payments[p.id].statusId = 2
+    return { ...p, ...await status(p) }
+  }
+  const receipt = ref => call('GET', `/api/pay/receipt?ref=${ref}`, undefined, null)
+  const email = (ref, to) => call('POST', '/api/pay/receipt/email', { ref, email: to }, null)
+  const year = new Date(Date.now() + 3 * 3600e3).getUTCFullYear()
+  const no = n => `EID-${year}-${String(n).padStart(6, '0')}`
+
+  // the two payments of the previous test took 1 and 2; unpaid tries take no number
+  config('live')
+  let list = (await call('GET', '/api/admin/donations')).data.donations
+  assert.deepEqual(list.map(d => d.receipt_no).filter(Boolean), [no(2), no(1)])
+  const unpaid = await start()
+  assert.equal((await status(unpaid)).receipt_no, null)
+  assert.equal((await receipt(unpaid.ref)).status, 404)
+  assert.equal((await receipt('EIDUNKNOWN')).status, 404)
+
+  // paid with an e-mail: next number and one message, however often SkipCash's answer is applied
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { from_email: 'bad' })).status, 400)
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { signer: { ar: 'المدير المالي' } }, null)).status, 401)
+  assert.equal((await call('PUT', '/api/admin/receipt-settings', { signer: { ar: 'المدير المالي' }, copy_email: 'office@example.org', x: 1 })).status, 200)
+  const a = await donate({ email: 'sara@example.com' })
+  assert.deepEqual([a.receipt_no, a.receipt_mailed], [no(3), true])
+  await status(a)
+  assert.equal(mails().length, 2, 'the donor and the copy')
+  assert.match(mails()[0].raw, /^To: sara@example\.com/m)
+  assert.match(mails()[1].raw, /^To: office@example\.org/m)
+  for (const s of [no(3), 'سارة محمد', '250.00 QAR', 'مائتان وخمسون ريالًا قطريًا', `/pay/receipt?ref=${a.ref}`]) assert.ok(mails()[0].text.includes(s), s)
+  const r = (await receipt(a.ref)).data.receipt
+  assert.deepEqual([r.no, r.name, r.amount, r.signer.ar], [no(3), 'سارة محمد', 250, 'المدير المالي'])
+  assert.ok(!/5555|sara@/.test(JSON.stringify(r)), 'no phone or e-mail on the receipt')
+
+  // several payments in a row: different numbers, without gaps
+  const many = await Promise.all([1, 2, 3, 4].map(() => donate()))
+  assert.deepEqual(many.map(d => d.receipt_no).sort(), [4, 5, 6, 7].map(no))
+
+  // no e-mail given: the donor can ask for it, a limited number of times; a refused message is reported
+  const b = many[0]
+  assert.equal(b.receipt_mailed, false)
+  assert.equal((await email(b.ref, 'nope')).status, 400)
+  assert.equal((await email(unpaid.ref, 'x@example.com')).status, 404)
+  fs.writeFileSync(path.join(tmp, 'mail-down'), '')
+  assert.equal((await email(b.ref, 'x@example.com')).status, 502)
+  fs.rmSync(path.join(tmp, 'mail-down'))
+  assert.equal((await status(b)).receipt_mailed, false)
+  for (let i = 0; i < 4; i++) assert.equal((await email(b.ref, 'x@example.com')).status, 200)
+  assert.equal((await email(b.ref, 'x@example.com')).status, 429)
+  const row = (await call('GET', '/api/admin/donations')).data.donations.find(d => d.ref === b.ref)
+  assert.equal(row.email, 'x@example.com')
+  assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {})).status, 200, 'the admin can always resend')
+  assert.equal((await call('POST', `/api/admin/donations/${row.id}/receipt`, {}, null)).status, 401)
+
+  // sandbox payments have their own series and leave the real one alone
+  config('sandbox')
+  const t = await donate({ email: 't@example.com', lang: 'en' })
+  assert.equal(t.receipt_no, 'TEST-000001')
+  assert.match(mails().at(-1).raw, /^To: t@example\.com/m, 'no office copy of a test')
+  assert.match(mails().at(-1).text, /no real money was paid/)
+  config('live')
+  assert.equal((await donate()).receipt_no, no(8))
+  fs.rmSync(file)
+})
+
+test('SkipCash details for the Excel file', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  const fill = async body => (await call('POST', '/api/admin/donations/fill', body)).data
+  const row = async ref => (await call('GET', `/api/admin/donations/list?q=${ref}`)).data.donations[0]
+  const start = async () => {
+    const r = await call('POST', '/api/pay', { first_name: 'منى', last_name: 'علي', phone: '55551234', amount: 30 }, null)
+    assert.equal(r.status, 200)
+    return { ref: r.data.ref, id: r.data.pay_url.split('/').pop() }
+  }
+  const hook = (p, StatusId) => {
+    const b = { PaymentId: p.id, Amount: '30.00', StatusId, TransactionId: p.ref, VisaId: 'SC1', CardType: 'Apple Pay' }
+    const sig = crypto.createHmac('sha256', 'hook-1').update(['PaymentId', 'Amount', 'StatusId', 'TransactionId', 'VisaId'].map(k => `${k}=${b[k]}`).join(',')).digest('base64')
+    return fetch(base + '/api/pay/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: sig }, body: JSON.stringify(b) })
+  }
+  assert.equal((await call('POST', '/api/admin/donations/fill', {}, null)).status, 401)
+  assert.deepEqual((await fill({})).left, 0, 'nothing to ask while the gateway is off')
+  config('live')
+  const p = await start()
+  await hook(p, 2) // the webhook has no network, finish time or reason
+  let d = await row(p.ref)
+  assert.deepEqual([d.card_type, d.visa_id, d.scheme, d.reason, d.finished_at], ['Apple Pay', 'SC1', '', '', d.paid_at])
+
+  // SkipCash's answer may come without a time zone, in Qatar time; what identifies the donor or the card is not kept
+  const qatar = new Date(Date.now() + 3 * 3600e3 + 60e3).toISOString().slice(0, 19)
+  Object.assign(skipcash.payments[p.id], { statusId: 2, scheme: 'VISA', ReasonCode: '00', reasonDescription: 'Approved', finishedDate: qatar, cardNubmer: '411111', firstName: 'منى' })
+  const failed = await start()
+  Object.assign(skipcash.payments[failed.id], { statusId: 4, cardType: 'Debit Card', visaId: 'SC2', reasonCode: '05 - Do not honor', finishedDate: new Date().toISOString() })
+  await hook(failed, 4)
+  await fill({ test: true })
+  assert.equal((await row(p.ref)).scheme, '', 'the live gateway is not asked about test payments')
+  let r = await fill({})
+  assert.equal(typeof r.left, 'number')
+  d = await row(p.ref)
+  assert.deepEqual([d.scheme, d.reason, d.status], ['VISA', '00 - Approved', 'paid'])
+  assert.equal(d.finished_at.slice(0, 16), new Date(Date.parse(qatar + 'Z') - 3 * 3600e3).toISOString().slice(0, 16))
+  d = await row(failed.ref)
+  assert.deepEqual([d.card_type, d.visa_id, d.reason, d.status], ['Debit Card', 'SC2', '05 - Do not honor', 'failed'])
+  const raw = spawnSync('php', ['-r', "echo (new PDO('sqlite:' . $argv[1]))->query(\"SELECT GROUP_CONCAT(gateway) FROM donations\")->fetchColumn();", path.join(tmp, 'db.sqlite')]).stdout.toString()
+  assert.ok(raw.includes('VISA') && !/411111|منى|payUrl/.test(raw))
+
+  // a later success replaces what was kept about the failed try
+  await hook(failed, 2)
+  d = await row(failed.ref)
+  assert.deepEqual([d.status, d.card_type, d.reason], ['paid', 'Apple Pay', ''])
+  // SkipCash down: it stops after three failures and nothing is lost
+  await fill({ before: r.before })
+  for (let i = 0; i < 3; i++) await hook(await start(), 2)
+  skipcash.down = true
+  r = await fill({})
+  assert.deepEqual([r.failed, r.stopped], [3, true])
+  skipcash.down = false
+  // the browser's loop ends
+  let before = 0
+  for (let i = 0; ; i++) { r = await fill({ before }); before = r.before; if (!r.left) break; assert.ok(i < 20) }
+  assert.equal(r.stopped, false)
+  fs.rmSync(file)
+})
+
+test('donation reports', async () => {
+  // old dates keep these rows apart from the payments of the previous tests
+  const [a, b] = (await call('GET', '/api/donations', undefined, null)).data.donations[0].items
+  const general = { id: 'general', name: 'تبرع عام - زكاة' }
+  const rows = [
+    // [status, is_test, amount, phone, created_at, paid_at, card, items, gift]
+    ['paid', 0, 100, '+97400000001', '2020-03-09T20:59:00+00:00', '2020-03-09T21:00:00+00:00', 'Visa', [{ id: String(a.id), name: 'أ', amount: '60.00' }, { ...general, amount: '40.00' }], null], // 10 March, 00:00 in Qatar
+    ['paid', 0, 50.25, '+97400000001', '2020-03-10T10:00:00+00:00', '2020-03-10T20:59:59+00:00', 'Visa', [{ id: String(a.id), name: 'أ', amount: '25.25' }, { id: String(a.id), name: 'أ', amount: '25.00' }], null], // 10 March, 23:59 in Qatar
+    ['paid', 0, 1000, '+97400000002', '2020-03-10T21:00:00+00:00', '2020-03-10T21:00:00+00:00', 'Mastercard', [{ id: String(b.id), name: 'ب', amount: '1000.00' }], { to: 'سارة' }], // 11 March
+    ['paid', 0, 70, '+97400000003', '2020-03-08T10:00:00+00:00', '2020-03-08T10:00:00+00:00', '', [{ id: '999999', name: '100% محذوف', amount: '70.00' }], null], // the period before
+    ['failed', 0, 500, '+97400000004', '2020-03-10T10:00:00+00:00', null, '', [{ ...general, amount: '500.00' }], null],
+    ['refunded', 0, 20, '+97400000004', '2020-03-10T10:00:00+00:00', '2020-03-10T10:00:00+00:00', 'Visa', [{ ...general, amount: '20.00' }], null],
+    ['paid', 1, 9000, '+97400000005', '2020-03-10T10:00:00+00:00', '2020-03-10T10:00:00+00:00', 'Visa', [{ ...general, amount: '9000.00' }], null],
+  ].map((r, i) => [`EIDREPORT${i}`, ...r.slice(0, 3), `متبرع ${i}`, ...r.slice(3, 7), JSON.stringify({ items: r[7], gift: r[8], lang: 'ar' }), r[0] === 'pending' || r[0] === 'failed' ? null : `OLD-${i}`])
+  const code = `$db = new PDO('sqlite:' . $argv[1]); $st = $db->prepare('INSERT INTO donations (ref, status, is_test, amount, name, phone, created_at, paid_at, card_type, content, receipt_no) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+    foreach (json_decode($argv[2], true) as $r) $st->execute($r);`
+  const res = spawnSync('php', ['-r', code, path.join(tmp, 'db.sqlite'), JSON.stringify(rows)])
+  assert.equal(res.status, 0, String(res.stderr) + String(res.stdout))
+  const report = async qs => (await call('GET', `/api/admin/donations/report?${qs}`)).data
+  const list = async qs => (await call('GET', `/api/admin/donations/list?${qs}`)).data
+  const period = 'from=2020-03-10&to=2020-03-11'
+  const flat = l => l.filter(x => x.count).map(x => [x.key, x.count, x.amount])
+
+  for (const p of ['report', 'list', 'projects']) assert.equal((await call('GET', `/api/admin/donations/${p}`, undefined, null)).status, 401)
+  assert.equal((await call('GET', '/api/admin/donations/report?from=2020-02-31')).status, 400)
+  assert.equal((await call('GET', '/api/admin/donations/report?from=2020-03-12&to=2020-03-10')).status, 400)
+
+  // days are Qatar days; refunded, failed and test payments are not money collected
+  let r = await report(period)
+  assert.deepEqual([r.amount, r.count, r.max, r.donors, r.repeat_donors], [1150.25, 3, 1000, 2, 1])
+  assert.deepEqual(flat(r.series), [['2020-03-10', 2, 150.25], ['2020-03-11', 1, 1000]])
+  assert.deepEqual(r.prev, { from: '2020-03-08', to: '2020-03-09', count: 1, amount: 70, donors: 1 })
+  assert.deepEqual(r.statuses, { failed: { count: 1, amount: 500 }, paid: { count: 3, amount: 1150.25 }, refunded: { count: 1, amount: 20 } })
+  assert.deepEqual(flat(r.projects), [[String(b.id), 1, 1000], [String(a.id), 2, 110.25], ['general', 1, 40]], 'two lines of one project are one donation')
+  assert.deepEqual(flat(r.types), [['gift', 1, 1000], ['project', 2, 110.25], ['general', 1, 40]])
+  assert.deepEqual(flat(r.cards), [['Mastercard', 1, 1000], ['Visa', 2, 150.25]])
+  assert.deepEqual(flat(r.hours), [['0', 2, 1100], ['23', 1, 50.25]])
+  assert.deepEqual(flat(r.weekdays), [['2', 2, 150.25], ['3', 1, 1000]])
+  assert.deepEqual(flat(r.sizes), [['50', 1, 50.25], ['100', 1, 100], ['1000', 1, 1000]])
+  assert.deepEqual(r.top_donors.map(d => [d.phone, d.name, d.amount]), [['+97400000002', 'متبرع 2', 1000], ['+97400000001', 'متبرع 1', 150.25]])
+  assert.equal((await report(`${period}&test=1`)).amount, 9000)
+  r = await report('')
+  assert.deepEqual([r.from, r.by, r.prev, r.series[0].key], ['2020-03-08', 'month', null, '2020-03'])
+  assert.equal(r.series.reduce((n, x) => n + x.count, 0), r.count, 'every payment is in the chart')
+
+  // the payments table: filters, and cards that ignore the chosen status
+  r = await list(`${period}&status=paid`)
+  assert.deepEqual([r.total, r.donations.map(d => d.ref), r.statuses.failed.count], [3, ['EIDREPORT2', 'EIDREPORT1', 'EIDREPORT0'], 1])
+  const refs = async qs => (await list(qs)).donations.map(d => d.ref)
+  assert.deepEqual(await refs(`${period}&status=unsuccessful`), ['EIDREPORT4'])
+  assert.deepEqual(await refs(`${period}&project=gift`), ['EIDREPORT2'])
+  assert.deepEqual(await refs(`${period}&project=${a.id}`), ['EIDREPORT1', 'EIDREPORT0'])
+  assert.deepEqual(await refs('q=٩٧٤٠٠٠٠٠٠٠٣'), ['EIDREPORT3'], 'Arabic digits work')
+  assert.deepEqual(await refs(`q=${encodeURIComponent('100%')}`), ['EIDREPORT3'], '% is a plain character')
+  assert.deepEqual(await refs('q=EIDREPORT_'), [])
+  assert.deepEqual(await refs('q=old-2'), ['EIDREPORT2'])
+  r = await list('page=999')
+  assert.equal(r.page, r.pages)
+
+  // projects: the period's payments, and money for projects deleted since
+  const projects = async qs => (await call('GET', `/api/admin/donations/projects?${qs}`)).data.projects
+  let p = await projects(period)
+  assert.deepEqual([a, b].map(x => { const y = p.find(z => z.id === String(x.id)); return [y.online, y.count, y.state] }), [[110.25, 2, 'active'], [1000, 1, 'active']])
+  assert.equal(p.find(x => x.id === 'general').online, 40)
+  assert.ok(!p.some(x => x.state === 'deleted'))
+  p = await projects('to=2020-03-09')
+  assert.deepEqual(p.filter(x => x.online).map(x => [x.id, x.name, x.online, x.state]), [['999999', '100% محذوف', 70, 'deleted']])
 })
 
 test('settings, upload, accounts, password', async () => {
@@ -760,4 +1000,136 @@ test('roles: a manager adds editors who edit only the content of their menu item
   assert.equal((await call('PUT', `/api/admin/admins/${me.id}`, { role: 'editor' })).status, 400)
   assert.equal((await call('PUT', `/api/admin/admins/${me.id}`, { is_active: false })).status, 400)
   assert.equal((await call('DELETE', `/api/admin/admins/${editorId}`)).status, 200)
+})
+
+test('donor accounts', async () => {
+  const file = path.join(tmp, 'skipcash.php')
+  const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
+  config('live')
+  const mailFile = path.join(tmp, 'mail.txt')
+  fs.rmSync(mailFile, { force: true })
+  const link = (kind, to) => {
+    const raw = fs.readFileSync(mailFile, 'utf8').split('=====\n').filter(m => m.includes(`To: ${to}`)).at(-1) || ''
+    const text = raw.split(/Content-Transfer-Encoding: base64\r?\n\r?\n/).slice(1).map(p => Buffer.from(p.split('--eid-')[0], 'base64').toString()).join('\n')
+    return (new RegExp(`/account#${kind}=([\\w.-]+)`).exec(text) || [])[1]
+  }
+  // a browser: keeps the cookies it is given
+  const browser = () => {
+    const jar = {}
+    const go = async (method, url, body) => {
+      const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') }, body: body && JSON.stringify(body) })
+      for (const c of res.headers.getSetCookie()) {
+        assert.match(c, /HttpOnly/i)
+        assert.match(c, /SameSite=Lax/i)
+        const [, k, v] = /^([^=]+)=([^;]*)/.exec(c)
+        if (v === '' || v === 'deleted') delete jar[k]; else jar[k] = decodeURIComponent(v)
+      }
+      return { status: res.status, data: await res.json().catch(() => null) }
+    }
+    go.jar = jar
+    go.donate = async (over = {}) => {
+      const r = await go('POST', '/api/pay', { first_name: 'هدى', last_name: 'سالم', phone: '55550001', amount: 10, ...over })
+      assert.equal(r.status, 200, r.data.error)
+      const id = r.data.pay_url.split('/').pop()
+      skipcash.payments[id].statusId = 2
+      return (await go('GET', `/api/pay/status?id=${id}`)).data
+    }
+    go.refs = async () => (await go('GET', '/api/account')).data.account.donations.map(d => d.ref)
+    return go
+  }
+  const huda = { first_name: 'هدى', last_name: 'سالم', phone: '55550001', email: 'Huda@Example.com', password: 'huda-pass-1' }
+
+  // guests still donate with no account, and nobody signed in sees nothing
+  const a = browser()
+  assert.deepEqual((await a('GET', '/api/account')).data.account, { donor: null, donations: [] })
+  const old = await browser().donate({ email: 'huda@example.com', amount: 70 }) // another device, before the account
+  const guest = await a.donate({ amount: 20 })
+  assert.equal(guest.status, 'paid')
+  assert.equal(guest.in_account, false)
+  const neighbour = await a.donate({ amount: 5, phone: '55559999' }) // someone else on the same device
+
+  // registering: checks, then this browser's own donation is there but the other two are not
+  for (const bad of [{ password: 'short' }, { email: 'nope' }, { phone: '12' }, { first_name: ' ' }]) assert.equal((await a('POST', '/api/account/register', { ...huda, ...bad })).status, 400)
+  let r = await a('POST', '/api/account/register', huda)
+  assert.equal(r.status, 200, r.data.error)
+  assert.deepEqual(r.data.donor, { first_name: 'هدى', last_name: 'سالم', phone: '+97455550001', email: 'huda@example.com', verified: false })
+  assert.deepEqual(r.data.donations.map(d => d.ref), [guest.ref])
+  assert.equal((await browser()('POST', '/api/account/register', huda)).status, 409)
+  assert.ok(!JSON.stringify(r.data).includes('password'))
+
+  // donating while signed in goes to the account, with its receipt
+  const mine = await a.donate({ amount: 30 })
+  assert.equal(mine.in_account, true)
+  assert.equal((await a('GET', '/api/pay')).data.donor.email, 'huda@example.com')
+  r = (await a('GET', '/api/account')).data.account.donations
+  assert.deepEqual(r.map(d => [d.ref, d.amount, d.status, d.receipt_no]), [[mine.ref, 30, 'paid', mine.receipt_no], [guest.ref, 20, 'paid', guest.receipt_no]])
+
+  // the e-mail's earlier donations need the link and the account's own sign-in
+  const verify = link('verify', 'huda@example.com')
+  assert.ok(verify)
+  assert.equal((await browser()('POST', '/api/account/verify', { token: verify })).status, 401)
+  const other = browser()
+  await other('POST', '/api/account/register', { ...huda, email: 'other@example.com', phone: '55550002' })
+  assert.equal((await other('POST', '/api/account/verify', { token: verify })).status, 400)
+  assert.deepEqual(await other.refs(), [])
+  assert.equal((await a('POST', '/api/account/verify', { token: verify + 'x' })).status, 400)
+  r = await a('POST', '/api/account/verify', { token: verify })
+  assert.equal(r.data.donor.verified, true)
+  assert.deepEqual(r.data.donations.map(d => d.ref).sort(), [old.ref, guest.ref, mine.ref].sort())
+  assert.ok(!(await a.refs()).includes(neighbour.ref))
+
+  // donor and admin sign-ins are separate
+  assert.equal((await call('GET', '/api/admin/donations', undefined, a.jar.eid_donor)).status, 401)
+  const mixed = browser()
+  mixed.jar.eid_donor = token
+  assert.equal((await mixed('GET', '/api/account')).data.account.donor, null)
+  mixed.jar.eid_donor = verify // nor does an e-mailed token open a session
+  assert.equal((await mixed('GET', '/api/account')).data.account.donor, null)
+
+  // changing the e-mail needs the password and a new confirmation
+  const same = { ...huda, email: 'huda@example.com', password: '' }
+  assert.equal((await a('PUT', '/api/account', { ...same, first_name: 'هدي' })).data.donor.first_name, 'هدي')
+  assert.equal((await a('PUT', '/api/account', { ...same, email: 'new@example.com' })).status, 400)
+  assert.equal((await a('PUT', '/api/account', { ...same, email: 'other@example.com', password: 'huda-pass-1' })).status, 409)
+  r = await a('PUT', '/api/account', { ...same, email: 'new@example.com', password: 'huda-pass-1' })
+  assert.deepEqual([r.data.donor.email, r.data.donor.verified], ['new@example.com', false])
+  assert.equal((await a('POST', '/api/account/verify', { token: verify })).status, 400, 'the link of the old e-mail')
+
+  // a new password signs the other devices out
+  const phone = browser()
+  assert.equal((await phone('POST', '/api/account/login', { email: 'NEW@example.com', password: 'huda-pass-1' })).status, 200)
+  assert.equal((await a('PUT', '/api/account/password', { current: 'wrong', password: 'huda-pass-2' })).status, 400)
+  assert.equal((await a('PUT', '/api/account/password', { current: 'huda-pass-1', password: 'huda-pass-2' })).status, 200)
+  assert.equal((await phone('GET', '/api/account')).data.account.donor, null)
+  assert.equal((await a.refs()).length, 3)
+
+  // forgotten password: same answer for unknown e-mails, one use per link
+  assert.equal((await phone('POST', '/api/account/forgot', { email: 'nobody@example.com' })).status, 200)
+  assert.equal(link('reset', 'nobody@example.com'), undefined)
+  assert.equal((await phone('POST', '/api/account/forgot', { email: 'new@example.com' })).status, 200)
+  const reset = link('reset', 'new@example.com')
+  assert.equal((await phone('POST', '/api/account/reset', { token: reset, password: 'short' })).status, 400)
+  r = await phone('POST', '/api/account/reset', { token: reset, password: 'huda-pass-3' })
+  assert.deepEqual([r.status, r.data.donor.verified, r.data.donations.length], [200, true, 3])
+  assert.equal((await phone('POST', '/api/account/reset', { token: reset, password: 'huda-pass-4' })).status, 400)
+  assert.equal((await a('GET', '/api/account')).data.account.donor, null)
+
+  // signing out clears both cookies; sandbox donations never mix with real ones
+  assert.equal((await phone('POST', '/api/account/logout', {})).status, 200)
+  assert.deepEqual(phone.jar, {})
+  assert.equal((await phone('PUT', '/api/account', same)).status, 401)
+  config('sandbox')
+  await phone('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })
+  assert.equal((await phone.refs()).length, 3, 'a visitor still sees the real ones')
+  phone.jar.eid_pay_test = '1'
+  assert.deepEqual(await phone.refs(), [])
+  assert.equal((await phone.donate()).in_account, true)
+  assert.equal((await phone.refs()).length, 1)
+
+  // guessing passwords is stopped, without locking the admin's login
+  const thief = browser()
+  for (let i = 0; i < 10; i++) assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'x' + i })).status, 401)
+  assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })).status, 429)
+  assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
+  fs.rmSync(file)
 })

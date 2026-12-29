@@ -231,3 +231,12 @@ export const SETTINGS_GROUPS = [
   { title: 'التواصل والترخيص', fields: [f('phone', 'الهاتف', 'text', { dir: 'ltr' }), f('email', 'البريد', 'text', { dir: 'ltr' }), bi('address', 'العنوان'),
     bi('license', 'نص الترخيص'), bi('copyright', 'حقوق النشر')] },
 ]
+
+// Receipt settings (سند القبض), edited on the donations page of the admin.
+export const RECEIPT_FIELDS = [
+  bi('signer', 'اسم المسؤول وصفته', 'text', { help: 'يظهر تحت التوقيع، مثال: أحمد علي، المدير المالي.' }),
+  f('stamp', 'صورة الختم أو التوقيع', 'image', { help: 'الأفضل PNG بخلفية شفافة. من غيرها هيتكتب إن السند صادر إلكترونيًا ولا يحتاج لتوقيع.' }),
+  bi('note', 'ملاحظة أسفل السند (اختياري)', 'textarea'),
+  f('from_email', 'الإيميل اللي السند بيتبعت منه', 'text', { dir: 'ltr', help: 'لازم يكون إيميل معمول في cPanel على نفس الدومين. لو سبته فاضي هيتبعت من noreply على دومين الموقع.' }),
+  f('copy_email', 'نسخة من كل سند للمؤسسة على (اختياري)', 'text', { dir: 'ltr' }),
+]

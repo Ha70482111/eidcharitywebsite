@@ -87,6 +87,8 @@ function eid_ddl($dialect)
         'login_attempts' => "id $pk, ip VARCHAR(64) NOT NULL, attempted_at INT NOT NULL",
         'form_entries' => "id $pk, section_id INT NOT NULL, form_name VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', is_read TINYINT NOT NULL DEFAULT 0, ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
         'donations' => "id $pk, ref VARCHAR(40) NOT NULL UNIQUE, payment_id VARCHAR(40) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'pending', is_test TINYINT NOT NULL DEFAULT 0, amount DECIMAL(12,2) NOT NULL, name VARCHAR(130) NOT NULL DEFAULT '', phone VARCHAR(20) NOT NULL DEFAULT '', email VARCHAR(255) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL DEFAULT '', paid_at VARCHAR(30) NULL, visa_id VARCHAR(64) NOT NULL DEFAULT '', card_type VARCHAR(40) NOT NULL DEFAULT '', ip VARCHAR(64) NOT NULL DEFAULT '', content LONGTEXT NULL",
+        'donors' => "id $pk, first_name VARCHAR(60) NOT NULL DEFAULT '', last_name VARCHAR(60) NOT NULL DEFAULT '', phone VARCHAR(20) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, session_v INT NOT NULL DEFAULT 1, created_at VARCHAR(30) NOT NULL DEFAULT '', verified_at VARCHAR(30) NULL",
+        'receipt_series' => "series VARCHAR(20) NOT NULL PRIMARY KEY, last_no INT NOT NULL DEFAULT 0",
     ];
     $out = [];
     foreach ($tables as $name => $cols) $out[] = "CREATE TABLE IF NOT EXISTS $name ($cols)$tail";
@@ -106,6 +108,9 @@ function eid_ensure_schema(PDO $pdo = null)
     $n = (int)q('SELECT COUNT(*) AS n FROM sections', [], $pdo)[0]['n'];
     $m = (int)q("SELECT COUNT(*) AS m FROM settings WHERE k = 'site'", [], $pdo)[0]['m'];
     if ($n === 0 && $m === 0) eid_seed($pdo);
+    foreach (['receipt_no' => 'VARCHAR(30) NULL', 'receipt_mails' => 'INT NOT NULL DEFAULT 0', 'receipt_mailed_at' => 'VARCHAR(30) NULL',
+        'gateway' => 'LONGTEXT NULL', 'gateway_at' => 'VARCHAR(30) NULL',
+        'donor_id' => 'INT NULL', 'guest_key' => 'VARCHAR(64) NULL'] as $col => $def) eid_add_column($pdo, 'donations', $col, $def);
     eid_import_pages($pdo);
     eid_import_pages($pdo, 'pages_imported_2', ['success-stories']);
     eid_import_donations($pdo);
@@ -116,6 +121,38 @@ function eid_ensure_schema(PDO $pdo = null)
     eid_link_pages($pdo, 'pages_linked_3', false);
     eid_news_details($pdo);
     eid_swap_about_columns($pdo);
+    eid_update_org_details($pdo);
+}
+
+/**
+ * One-time pass: the sample phone, e-mail and licence texts still saved in the site's settings and sections become the
+ * foundation's real ones. Only these exact old texts change, so anything the owner has already rewritten stays.
+ */
+function eid_update_org_details(PDO $pdo)
+{
+    if (q("SELECT k FROM settings WHERE k = 'org_details_updated'", [], $pdo)) return;
+    $new = [
+        '+974 4000 0000' => '+974 4040 5555',
+        'info@eid-charity.qa' => 'info@eidcharity.net',
+        'رقم الترخيص: 001/2010' => 'رقم قيد المنشأة: 00005903',
+        'License No: 001/2010' => 'Establishment Registration No: 00005903',
+        'مرخصة من وزارة التنمية الاجتماعية والأسرة' => 'مرخصة من هيئة تنظيم الأعمال الخيرية',
+        'مرخص من وزارة التنمية الاجتماعية والأسرة' => 'مرخص من هيئة تنظيم الأعمال الخيرية',
+        'Licensed by Ministry of Social Development & Family' => 'Licensed by the Regulatory Authority for Charitable Activities',
+    ];
+    $pdo->beginTransaction();
+    try {
+        q("INSERT INTO settings (k, v) VALUES ('org_details_updated', ?)", [json_encode(gmdate('c'))], $pdo);
+        foreach (['settings' => ['k', 'v'], 'sections' => ['id', 'content'], 'section_items' => ['id', 'content']] as $table => [$key, $col]) {
+            foreach (q("SELECT $key AS id, $col AS c FROM $table" . ($table === 'settings' ? " WHERE k = 'site'" : ''), [], $pdo) as $r) {
+                $text = strtr((string)$r['c'], $new); // none of these texts has a character that JSON escapes here (see jenc)
+                if ($text !== (string)$r['c']) q("UPDATE $table SET $col = ? WHERE $key = ?", [$text, $r['id']], $pdo);
+            }
+        }
+        $pdo->commit();
+    } catch (PDOException $e) {
+        $pdo->rollBack(); // another request is doing it right now, or the next one tries again
+    }
 }
 
 /**
@@ -179,7 +216,11 @@ function eid_add_column(PDO $pdo, $table, $column, $def)
     try {
         $pdo->query("SELECT $column FROM $table LIMIT 1");
     } catch (PDOException $e) {
-        $pdo->exec("ALTER TABLE $table ADD COLUMN $column $def");
+        try {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN $column $def");
+        } catch (PDOException $e) {
+            $pdo->query("SELECT $column FROM $table LIMIT 1"); // fine if another request has just added it
+        }
     }
 }
 

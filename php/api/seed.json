@@ -80,15 +80,15 @@
    "ar": "تابعونا على",
    "en": "Follow us"
   },
-  "phone": "+974 4000 0000",
-  "email": "info@eid-charity.qa",
+  "phone": "+974 4040 5555",
+  "email": "info@eidcharity.net",
   "address": {
    "ar": "الدوحة، دولة قطر",
    "en": "Doha, State of Qatar"
   },
   "license": {
-   "ar": "مرخصة من وزارة التنمية الاجتماعية والأسرة — دولة قطر | رقم الترخيص: 001/2010",
-   "en": "Licensed by Ministry of Social Development & Family — Qatar | License No: 001/2010"
+   "ar": "مرخصة من هيئة تنظيم الأعمال الخيرية — دولة قطر | رقم قيد المنشأة: 00005903",
+   "en": "Licensed by the Regulatory Authority for Charitable Activities — Qatar | Establishment Registration No: 00005903"
   },
   "copyright": {
    "ar": "© 2026 مؤسسة عيد الخيرية. جميع الحقوق محفوظة.",
@@ -1012,8 +1012,8 @@
     },
     "donate_action_url": "",
     "secure_note": {
-     "ar": "دفع آمن — مرخص من وزارة التنمية الاجتماعية والأسرة",
-     "en": "Secure payment — Licensed by Ministry of Social Development & Family"
+     "ar": "دفع آمن — مرخص من هيئة تنظيم الأعمال الخيرية",
+     "en": "Secure payment — Licensed by the Regulatory Authority for Charitable Activities"
     },
     "slide_seconds": 8
    },
