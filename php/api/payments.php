@@ -126,7 +126,7 @@ function pay_items($raw, $total, $category)
         $sum += $cents;
         if (preg_match('/^\d+$/', $id)) {
             $rows = q("SELECT i.content, s.content AS sec FROM section_items i JOIN sections s ON s.id = i.section_id
-                WHERE i.id = ? AND i.is_visible = 1 AND s.is_visible = 1 AND s.type = 'campaigns'", [(int)$id]);
+                WHERE i.id = ? AND i.is_visible = 1 AND s.is_visible = 1 AND s.type IN (" . EID_PROJECT_TYPES . ')', [(int)$id]);
             if (!$rows) throw new HttpError(404, 'أحد المشاريع لم يعد متاحًا، راجع السلة');
             $cur = trim((string)(jparse($rows[0]['sec'])['currency'] ?? ''));
             if (!in_array($cur, ['', 'QAR', 'QR', 'ر.ق', 'ريال', 'ريال قطري'], true)) throw new HttpError(400, 'الدفع الإلكتروني متاح بالريال القطري فقط');

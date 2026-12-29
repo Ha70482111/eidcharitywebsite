@@ -88,7 +88,7 @@ test('first-run installer', async () => {
 test('seeded site content', async () => {
   const { status, data } = await call('GET', '/api/site')
   assert.equal(status, 200)
-  assert.equal(data.sections.length, 13, 'includes the imported donation projects and gift sections')
+  assert.equal(data.sections.length, 14, 'includes the imported donation projects, gift and cases sections')
   assert.equal(data.sections[0].type, 'hero')
   assert.equal(data.sections[0].items.length, 4)
   assert.equal(data.menu.length, 6)
@@ -322,7 +322,7 @@ test('sub-pages imported from the old website', async () => {
   assert.ok(r.data.menu.length > 0 && r.data.settings.donate_label, 'sub-pages get the header and footer data too')
   assert.equal((await call('GET', '/api/page/organizational-structure', undefined, null)).status, 404, 'empty pages are imported hidden')
   assert.equal((await call('GET', '/api/page/no-such-page', undefined, null)).status, 404)
-  assert.equal((await call('GET', '/api/site', undefined, null)).data.sections.length, 13, 'home page keeps only its own sections')
+  assert.equal((await call('GET', '/api/site', undefined, null)).data.sections.length, 14, 'home page keeps only its own sections')
   const docs = (await call('GET', '/api/page/governance-policies', undefined, null)).data.sections[0]
   assert.equal(docs.type, 'documents')
   assert.equal(docs.items.length, 8)
@@ -367,6 +367,7 @@ test('existing database is upgraded once, without touching its content', () => {
     $pdo->exec("INSERT INTO menu_items (parent_id, label_ar, url) VALUES (NULL, 'من نحن', '')");
     $pdo->exec("INSERT INTO menu_items (parent_id, label_ar, url) VALUES (1, 'الإبلاغ', '#')");
     $pdo->exec("INSERT INTO menu_items (parent_id, label_ar, url) VALUES (1, 'اتصل بنا', 'https://example.com/contact')");
+    $pdo->exec("INSERT INTO admins (username, password_hash) VALUES ('owner', 'x')");
     eid_ensure_schema();
     eid_ensure_schema();
     q("DELETE FROM pages WHERE slug = 'about'");
@@ -382,10 +383,11 @@ test('existing database is upgraded once, without touching its content', () => {
       'projects' => count(q("SELECT id FROM sections WHERE type = 'campaigns'")),
       'donate' => get_setting('site')['donate_url'],
       'gift' => count(q("SELECT id FROM sections WHERE type = 'gift'")),
+      'owner' => q("SELECT role, is_active FROM admins WHERE username = 'owner'")[0],
     ]);`
   const out = require('node:child_process').execFileSync('php', ['-r', script], { env: { ...process.env, EID_DB_DRIVER: 'sqlite', EID_SQLITE_FILE: file } })
   const res = JSON.parse(out)
-  assert.equal(Number(res.home), 3, 'the live home-page section is kept, the gift section is added, and nothing is re-seeded')
+  assert.equal(Number(res.home), 4, 'the live home-page section is kept, the gift and cases sections are added once, and nothing is re-seeded')
   assert.equal(res.projects, 1, 'donation projects are imported once')
   assert.equal(res.donate, '/donate', 'the header donate button opens the donations page')
   assert.equal(res.gift, 1, 'the gift section is added once')
@@ -395,6 +397,7 @@ test('existing database is upgraded once, without touching its content', () => {
   assert.equal(res.contact, 'https://example.com/contact', 'links the owner set are kept')
   assert.equal(res.footer, '/page/governance-policies')
   assert.equal(Number(res.group), 1, 'menu group added once for pages not yet in the menu')
+  assert.deepEqual([res.owner.role, Number(res.owner.is_active)], ['manager', 1], 'existing accounts become managers')
 })
 
 test('a database linked before the success-stories page gets it once', () => {
@@ -924,6 +927,81 @@ test('settings, upload, accounts, password', async () => {
   assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
 })
 
+test('roles: a manager adds editors who edit only the content of their menu items', async () => {
+  const menu = (await call('GET', '/api/admin/access-menu')).data
+  const link = menu.find(m => m.parent_id !== null && /^\/page\//.test(m.url) && m.target)
+  assert.ok(link, 'a menu link opens a sub-page')
+  const group = menu.find(m => m.id === link.parent_id)
+  const pagesUnder = menu.filter(m => m.parent_id === group.id && /^\/page\//.test(m.url)).map(m => m.url.slice(6))
+  const home = (await call('GET', '/api/admin/sections')).data
+  const anchored = home.find(s => s.content.anchor)
+  const anchorItem = menu.find(m => m.url === `#${anchored.content.anchor}`)
+
+  let r = await call('POST', '/api/admin/admins', { username: 'writer', password: 'writer-pass-1', role: 'editor', menu: [group.id, ...(anchorItem ? [anchorItem.id] : []), 999999] })
+  assert.equal(r.status, 200)
+  assert.equal(r.data.role, 'editor')
+  assert.ok(!r.data.menu.includes(999999), 'unknown menu items are dropped')
+  const editorId = r.data.id
+
+  r = await call('POST', '/api/auth/login', { username: 'writer', password: 'writer-pass-1' }, null)
+  assert.equal(r.status, 200)
+  const ed = r.data.token
+  assert.equal(r.data.user.role, 'editor')
+  const all = (await call('GET', '/api/admin/pages')).data
+  const mine = all.filter(p => pagesUnder.includes(p.slug)).map(p => p.id).sort()
+  assert.deepEqual([...r.data.user.scope.pages].sort(), mine, 'a group gives every page under it')
+
+  for (const url of ['/api/admin/menu', '/api/admin/settings', '/api/admin/admins', '/api/admin/entries', '/api/admin/donations', '/api/admin/access-menu']) {
+    assert.equal((await call('GET', url, undefined, ed)).status, 403, url)
+  }
+  assert.deepEqual((await call('GET', '/api/admin/pages', undefined, ed)).data.map(p => p.id).sort(), mine)
+
+  const pageId = mine[0]
+  const other = all.find(p => !mine.includes(p.id))
+  const sec = (await call('GET', `/api/admin/sections?page=${pageId}`, undefined, ed)).data[0]
+  assert.equal((await call('PUT', `/api/admin/sections/${sec.id}`, { name: 'edited by editor' }, ed)).status, 200)
+  assert.equal((await call('GET', `/api/admin/sections?page=${other.id}`, undefined, ed)).status, 403)
+  const otherSec = (await call('GET', `/api/admin/sections?page=${other.id}`)).data[0]
+  assert.equal((await call('PUT', `/api/admin/sections/${otherSec.id}`, { name: 'x' }, ed)).status, 403)
+  r = await call('POST', '/api/admin/sections', { type: 'text', name: 'new', page_id: pageId }, ed)
+  assert.equal(r.status, 200)
+  const it = await call('POST', `/api/admin/sections/${r.data.id}/items`, { content: {} }, ed)
+  assert.equal(it.status, 200)
+  assert.equal((await call('PUT', `/api/admin/items/${it.data.id}`, { is_visible: false }, ed)).status, 200)
+  assert.equal((await call('DELETE', `/api/admin/sections/${r.data.id}`, undefined, ed)).status, 200)
+  assert.equal((await call('POST', '/api/admin/sections', { type: 'text', name: 'home' }, ed)).status, 403, 'no new home-page sections')
+
+  const page = all.find(p => p.id === pageId)
+  assert.equal((await call('PUT', `/api/admin/pages/${pageId}`, { title_ar: page.title_ar, slug: page.slug }, ed)).status, 200)
+  assert.equal((await call('PUT', `/api/admin/pages/${pageId}`, { slug: 'moved-away' }, ed)).status, 403, 'only a manager changes a page link')
+
+  const homeMine = (await call('GET', '/api/admin/sections', undefined, ed)).data
+  if (anchorItem) {
+    assert.deepEqual(homeMine.map(s => s.id), [anchored.id], 'a "#anchor" menu link gives that home-page section only')
+    assert.equal((await call('PUT', `/api/admin/sections/${anchored.id}`, { name: anchored.name }, ed)).status, 200)
+    assert.equal((await call('DELETE', `/api/admin/sections/${anchored.id}`, undefined, ed)).status, 403)
+  } else {
+    assert.equal(homeMine.length, 0)
+  }
+
+  // the manager changes the editor's menu items, then disables the account
+  r = await call('PUT', `/api/admin/admins/${editorId}`, { menu: [] })
+  assert.deepEqual(r.data.menu, [])
+  assert.equal((await call('GET', `/api/admin/pages/${pageId}`, undefined, ed)).status, 403)
+  r = await call('PUT', `/api/admin/admins/${editorId}`, { is_active: false })
+  assert.equal(r.data.is_active, false)
+  assert.equal((await call('GET', '/api/admin/pages', undefined, ed)).status, 401, 'a disabled account is logged out')
+  assert.equal((await call('POST', '/api/auth/login', { username: 'writer', password: 'writer-pass-1' }, null)).status, 403)
+  r = await call('PUT', `/api/admin/admins/${editorId}`, { is_active: true, password: 'reset-pass-22' })
+  assert.equal((await call('POST', '/api/auth/login', { username: 'writer', password: 'reset-pass-22' }, null)).status, 200)
+
+  const me = (await call('GET', '/api/auth/status')).data.user
+  assert.equal(me.role, 'manager', 'the first account is the manager')
+  assert.equal((await call('PUT', `/api/admin/admins/${me.id}`, { role: 'editor' })).status, 400)
+  assert.equal((await call('PUT', `/api/admin/admins/${me.id}`, { is_active: false })).status, 400)
+  assert.equal((await call('DELETE', `/api/admin/admins/${editorId}`)).status, 200)
+})
+
 test('donor accounts', async () => {
   const file = path.join(tmp, 'skipcash.php')
   const config = mode => fs.writeFileSync(file, `<?php\nreturn ['mode' => '${mode}', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n`)
@@ -1054,4 +1132,77 @@ test('donor accounts', async () => {
   assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })).status, 429)
   assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
   fs.rmSync(file)
+})
+
+test('cases («حالات تراحم»): entered by an editor with that permission only, shown in the place of the campaigns', async () => {
+  const site = async () => (await call('GET', '/api/site', undefined, null)).data
+  let s = await site()
+  const at = s.sections.findIndex(x => x.type === 'cases')
+  const sec = s.sections[at]
+  assert.deepEqual([sec.items.length, s.sections[at + 1].type, s.sections[at + 1].content.until_cases], [0, 'campaigns', true], 'empty, right before the campaigns it replaces')
+  assert.ok(!JSON.stringify(s.menu).includes('"#campaigns"'), 'links to the campaigns go to the donations page')
+  const campaigns = s.sections[at + 1]
+
+  // a manager gives an account the cases and nothing else
+  let r = await call('POST', '/api/admin/admins', { username: 'cases', password: 'cases-pass-1', role: 'editor', menu: [], cases: true })
+  assert.deepEqual([r.data.role, r.data.menu, r.data.cases], ['editor', [], true])
+  const editorId = r.data.id
+  r = await call('POST', '/api/auth/login', { username: 'cases', password: 'cases-pass-1' }, null)
+  const ed = r.data.token
+  assert.deepEqual(r.data.user.scope, { pages: [], sections: [], cases: true })
+  const items = `/api/admin/sections/${sec.id}/items`
+  const one = { name: { ar: 'رجل يحتاج إلى علاج', en: '' }, group: 'adult', target: 1000, raised: 100 }
+  for (const bad of [{ name: { ar: ' ', en: 'x' } }, { target: '' }, { target: -5 }, { raised: 'abc' }]) assert.equal((await call('POST', items, { content: { ...one, ...bad } }, ed)).status, 400)
+  const first = (await call('POST', items, { content: one }, ed)).data
+  assert.equal(first.content.number, '1001', 'the next free number')
+  const second = (await call('POST', items, { content: { ...one, number: '2665', group: 'other' }, is_visible: false }, ed)).data
+  assert.deepEqual([second.content.number, second.content.group], ['2665', ''])
+  assert.equal((await call('POST', items, { content: { ...one, number: '2665' } }, ed)).status, 409)
+  assert.equal((await call('PUT', `/api/admin/items/${second.id}`, { content: { ...second.content, raised: 250 } }, ed)).data.content.number, '2665', 'keeps its own number')
+  assert.equal((await call('POST', `${items}/reorder`, { ids: [second.id, first.id] }, ed)).status, 200)
+  r = await call('GET', '/api/admin/cases', undefined, ed)
+  assert.deepEqual(r.data.cases.map(x => [x.id, x.is_visible, x.online]), [[second.id, false, 0], [first.id, true, 0]])
+
+  // nothing else is open to them
+  for (const url of ['/api/admin/menu', '/api/admin/settings', '/api/admin/admins', '/api/admin/entries', '/api/admin/donations', '/api/admin/donations/report', `/api/admin/sections/${sec.id}`]) assert.equal((await call('GET', url, undefined, ed)).status, 403, url)
+  assert.equal((await call('PUT', `/api/admin/sections/${sec.id}`, { is_visible: false }, ed)).status, 403)
+  assert.equal((await call('POST', `/api/admin/sections/${campaigns.id}/items`, { content: {} }, ed)).status, 403)
+  for (const m of ['PUT', 'DELETE']) assert.equal((await call(m, `/api/admin/items/${campaigns.items[0].id}`, {}, ed)).status, 403)
+
+  // the site: the case takes the campaigns' place on the home page; the campaigns stay on /donate
+  s = await site()
+  assert.deepEqual(s.sections.find(x => x.type === 'cases').items.map(i => i.id), [first.id])
+  assert.ok(!s.sections.some(x => x.id === campaigns.id))
+  const groups = (await call('GET', '/api/donations', undefined, null)).data.donations
+  assert.ok(groups.some(g => g.id === campaigns.id) && !groups.some(g => g.id === sec.id))
+  r = await call('GET', '/api/cases', undefined, null)
+  assert.deepEqual(r.data.cases.items.map(i => i.id), [first.id], 'hidden cases stay hidden')
+  r = await call('GET', `/api/donate/${first.id}`, undefined, null)
+  assert.deepEqual([r.status, r.data.section.type], [200, 'cases'])
+  assert.equal((await call('GET', `/api/donate/${second.id}`, undefined, null)).status, 404)
+
+  // paying for a case, and what the case's page in /admin shows for it
+  const file = path.join(tmp, 'skipcash.php')
+  fs.writeFileSync(file, "<?php\nreturn ['mode' => 'live', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n")
+  r = await call('POST', '/api/pay', { first_name: 'هدى', last_name: 'سالم', phone: '55550001', amount: 40, items: [{ id: String(first.id), amount: 40 }] }, null)
+  assert.equal(r.status, 200, r.data.error)
+  const id = r.data.pay_url.split('/').pop()
+  skipcash.payments[id].statusId = 2
+  assert.equal((await call('GET', `/api/pay/status?id=${id}`, undefined, null)).data.status, 'paid')
+  fs.rmSync(file)
+  assert.equal((await call('GET', '/api/admin/cases', undefined, ed)).data.cases.find(x => x.id === first.id).online, 40)
+  const project = (await call('GET', '/api/admin/donations/projects')).data.projects.find(p => p.id === String(first.id))
+  assert.deepEqual([project.name, project.online, project.state], [one.name.ar, 40, 'active'])
+
+  // one cases section only; taking the permission away closes the page at once
+  assert.equal((await call('POST', '/api/admin/sections', { type: 'cases' })).status, 409)
+  assert.equal((await call('POST', `/api/admin/sections/${sec.id}/duplicate`)).status, 409)
+  assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { menu: [] })).data.cases, true, 'other changes keep it')
+  assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { cases: false })).data.cases, false)
+  assert.equal((await call('GET', '/api/admin/cases', undefined, ed)).status, 403)
+  assert.equal((await call('DELETE', `/api/admin/items/${first.id}`, undefined, ed)).status, 403)
+
+  // with no visible case the campaigns are back
+  for (const x of [first, second]) assert.equal((await call('DELETE', `/api/admin/items/${x.id}`)).status, 200)
+  assert.ok((await site()).sections.some(x => x.id === campaigns.id))
 })

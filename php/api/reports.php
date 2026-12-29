@@ -218,7 +218,7 @@ route('GET', '/api/admin/donations/projects', function () {
     $out = [];
     foreach (q("SELECT i.id, i.section_id, i.content, i.is_visible, s.is_visible AS sec_visible, p.id AS page, p.is_visible AS page_visible
         FROM section_items i JOIN sections s ON s.id = i.section_id LEFT JOIN pages p ON p.id = s.page_id
-        WHERE s.type = 'campaigns' ORDER BY s.page_id IS NOT NULL, s.sort_order, s.id, i.sort_order, i.id") as $r) {
+        WHERE s.type IN (" . EID_PROJECT_TYPES . ") ORDER BY s.page_id IS NOT NULL, s.sort_order, s.id, i.sort_order, i.id") as $r) {
         $c = jparse($r['content']);
         $shown = (int)$r['is_visible'] && (int)$r['sec_visible'] && ($r['page'] === null || (int)$r['page_visible']);
         $out[] = $row((int)$r['id'], ['section_id' => (int)$r['section_id'], 'name' => $label($c['name'] ?? ''), 'image' => str($c['image'] ?? '', 500),

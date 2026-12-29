@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLang, useT, lines } from './lang.jsx'
 import { campaignHref } from './sections.jsx'
 import { addToCart } from './cart.js'
+import { CASE_TXT, caseAiNote } from './Cases.jsx'
 import { CartIcon } from './CartPage.jsx'
 import { CardImage } from './placeholder.jsx'
 import { Pin, Lock, Check, Arrow, SOCIAL_ICONS, M, MD, N } from '../shared/icons.jsx'
@@ -56,7 +57,8 @@ const pctOf = (raised, target) => (Number(target) > 0 ? Math.min(100, Math.round
 export default function DonationPage({ data }) {
   const { lang } = useLang()
   const t = useT()
-  const L = k => TXT[k][lang === 'en' ? 1 : 0]
+  const isCase = data.section.type === 'cases'
+  const L = k => ((isCase && CASE_TXT[k]) || TXT[k])[lang === 'en' ? 1 : 0]
   const it = data.campaign.content || {}
   const sc = data.section.content || {}
   const cur = sc.currency || 'QAR'
@@ -84,7 +86,7 @@ export default function DonationPage({ data }) {
         <div className="ec-inner">
           <a href="/">{L('home')}</a>
           <span aria-hidden="true">/</span>
-          <a href="/donate">{L('donations')}</a>
+          <a href={isCase ? '/cases' : '/donate'}>{L('donations')}</a>
           <span aria-hidden="true">/</span>
           <span aria-current="page">{name}</span>
         </div>
@@ -93,12 +95,13 @@ export default function DonationPage({ data }) {
       <div className="ec-inner ec-dn-grid">
         <div className="ec-dn-main">
           <Gallery images={images} index={photo} setIndex={setPhoto} name={name} badge={t(it.category)} L={L} />
+          {isCase && it.ai_image && it.image && <p className="ec-dn-ai">{caseAiNote[lang === 'en' ? 1 : 0]}</p>}
 
           <h1 className="ec-dn-title">{name}</h1>
           <div className="ec-dn-chips">
             {t(it.location) && <span className="ec-dn-chip"><Pin c={M} s={13} /> {t(it.location)}</span>}
             {t(it.permit) && <span className="ec-dn-chip ec-dn-chip-muted">{t(it.permit)}</span>}
-            <span className="ec-dn-chip ec-dn-chip-muted">{L('ref')}: <span dir="ltr">#{data.campaign.id}</span></span>
+            <span className="ec-dn-chip ec-dn-chip-muted">{L('ref')}: <span dir="ltr">{isCase ? it.number : `#${data.campaign.id}`}</span></span>
           </div>
           <p className="ec-dn-donors">
             <Heart />

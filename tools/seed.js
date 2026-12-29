@@ -325,4 +325,12 @@ const gift = { type: 'gift', name: 'أغلى هدية (الإهداء)', content
     ['gift', b('إهداء لمن تحب', 'For someone I love'), b('أهديتك هذه الصدقة محبةً لك، جعلها الله في ميزان حسناتك.', 'I give this charity in your name out of love. May it count among your good deeds.')],
   ].map(([icon, name, message]) => ({ icon, name, message })) }
 
-module.exports = { settings, menu, sections, donations, gift, pages: require('./pages.js') }
+// The «حالات تراحم» section, added once to every database in the place of the home page's campaigns (eid_add_cases).
+// It has no cases: they are real people's needs, entered in /admin#/cases.
+const cases = { type: 'cases', name: 'حالات تراحم', content: {
+    anchor: 'cases', bg: 'cream', title: b('حالات تراحم', 'Tarahum Cases'),
+    subtitle: b('ساهم في تفريج كربة أصحاب الحالات الإنسانية، وكن سببًا في إدخال الفرح عليهم بإذن الله.', 'Help relieve the hardship of people in need, and be a reason for their joy, God willing.'),
+    home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500', donate_action_url: '',
+  } }
+
+module.exports = { settings, menu, sections, donations, gift, cases, pages: require('./pages.js') }

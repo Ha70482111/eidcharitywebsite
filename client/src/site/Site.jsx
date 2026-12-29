@@ -3,6 +3,7 @@ import { LangCtx, useLang, useT, Link, live } from './lang.jsx'
 import { SECTION_COMPONENTS, PageBanner } from './sections.jsx'
 import DonationPage from './DonationPage.jsx'
 import DonationsPage from './DonationsPage.jsx'
+import { CasesPage } from './Cases.jsx'
 import NewsPage from './NewsPage.jsx'
 import CartPage, { CartButton, CartToast } from './CartPage.jsx'
 import PayPage, { PayResult } from './PayPage.jsx'
@@ -24,6 +25,8 @@ const donateId = (/^\/donate\/(\d+)\/?$/.exec(window.location.pathname) || [])[1
 const newsId = (/^\/news\/(\d+)\/?$/.exec(window.location.pathname) || [])[1] || null
 // The donations listing (every campaign) lives at /donate.
 const donateList = /^\/donate\/?$/.test(window.location.pathname)
+// Every case («حالات تراحم») is listed at /cases.
+const casesPage = /^\/cases\/?$/.test(window.location.pathname)
 // The donation cart lives at /cart (kept in the browser, so it only needs the site settings).
 const cartPage = /^\/cart\/?$/.test(window.location.pathname)
 // The gift page («أغلى هدية») lives at /gift; the card a recipient opens lives at /gift/card.
@@ -36,8 +39,8 @@ const payResult = /^\/pay\/result\/?$/.test(window.location.pathname)
 const payReceipt = /^\/pay\/receipt\/?$/.test(window.location.pathname)
 // The donor's own account and donations live at /account.
 const accountPage = /^\/account\/?$/.test(window.location.pathname)
-const apiUrl = payReceipt ? `/api/pay/receipt?ref=${encodeURIComponent(new URLSearchParams(window.location.search).get('ref') || '')}` : pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : accountPage ? '/api/account' : '/api/site'
-const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || cartPage || giftPage || giftCard || payPage || payResult || payReceipt || accountPage)
+const apiUrl = payReceipt ? `/api/pay/receipt?ref=${encodeURIComponent(new URLSearchParams(window.location.search).get('ref') || '')}` : pageSlug ? `/api/page/${pageSlug}` : donateId ? `/api/donate/${donateId}` : newsId ? `/api/news/${newsId}` : donateList ? '/api/donations' : casesPage ? '/api/cases' : giftPage || giftCard ? '/api/gift' : payPage || payResult ? '/api/pay' : accountPage ? '/api/account' : '/api/site'
+const isSubPage = Boolean(pageSlug || donateId || newsId || donateList || casesPage || cartPage || giftPage || giftCard || payPage || payResult || payReceipt || accountPage)
 
 // The header's donate button opens the donations page unless another link was set in the admin.
 // The old default logo (/logo.jpg) is replaced by the brand SVG; a logo uploaded in /admin still wins.
@@ -85,7 +88,7 @@ export default function Site() {
       const cn = data.campaign?.content?.name || data.news?.content?.title
       const dt = data.settings.donations_title
       const gt = data.gift?.content?.title
-      const page = accountPage ? (lang === 'en' ? 'My account' : 'حسابي') : payPage || payResult ? (lang === 'en' ? 'Complete your donation' : 'إتمام التبرع') : cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
+      const page = accountPage ? (lang === 'en' ? 'My account' : 'حسابي') : payPage || payResult ? (lang === 'en' ? 'Complete your donation' : 'إتمام التبرع') : cartPage ? (lang === 'en' ? 'Donation Cart' : 'سلة التبرعات') : (giftPage || giftCard) && data.gift ? (gt && ((lang === 'en' ? gt.en : gt.ar) || gt.ar)) || (lang === 'en' ? 'The Most Precious Gift' : 'أغلى هدية') : p ? (lang === 'en' ? p.title_en : p.title_ar) || p.title_ar || p.title_en : data.donations ? (dt && ((lang === 'en' ? dt.en : dt.ar) || dt.ar)) || (lang === 'en' ? 'Donations' : 'التبرعات') : data.cases ? ((lang === 'en' && data.cases.content.title?.en) || data.cases.content.title?.ar || 'حالات تراحم') : cn ? (lang === 'en' ? cn.en : cn.ar) || cn.ar || cn.en || '' : data.notFound ? (lang === 'en' ? 'Page not found' : 'الصفحة غير موجودة') : ''
       document.title = page ? `${page} | ${site}` : site
     }
   }, [data, lang])
@@ -121,6 +124,10 @@ export default function Site() {
           {data.donations && !data.gift && <DonationsPage data={data} />}
           {giftPage && data.gift && <GiftPage data={data} />}
           {giftCard && data.gift && <GiftCardView />}
+          {data.cases && <>
+            <PageBanner page={{ title_ar: data.cases.content.title?.ar || 'حالات تراحم', title_en: data.cases.content.title?.en, content: { subtitle: data.cases.content.subtitle } }} />
+            <CasesPage section={data.cases} />
+          </>}
           {cartPage && !data.notFound && <CartPage fallbackPay={data.pay_url || ''} />}
           {payPage && data.pay && <PayPage pay={data.pay} initialDonor={data.donor || null} />}
           {payResult && data.pay && <PayResult donor={data.donor || null} />}
