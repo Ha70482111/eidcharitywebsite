@@ -101,6 +101,10 @@ function eid_ensure_schema(PDO $pdo = null)
     $pdo = $pdo ?: db();
     foreach (eid_ddl(db_dialect($pdo)) as $stmt) $pdo->exec($stmt);
     eid_add_column($pdo, 'sections', 'page_id', 'INT NULL');
+    // Accounts: the existing ones become managers; editors get their menu items and the cases permission in perms ({"menu": [ids], "cases": true}).
+    eid_add_column($pdo, 'admins', 'role', "VARCHAR(20) NOT NULL DEFAULT 'manager'");
+    eid_add_column($pdo, 'admins', 'is_active', 'TINYINT NOT NULL DEFAULT 1');
+    eid_add_column($pdo, 'admins', 'perms', 'LONGTEXT NULL');
     $n = (int)q('SELECT COUNT(*) AS n FROM sections', [], $pdo)[0]['n'];
     $m = (int)q("SELECT COUNT(*) AS m FROM settings WHERE k = 'site'", [], $pdo)[0]['m'];
     if ($n === 0 && $m === 0) eid_seed($pdo);
@@ -118,6 +122,50 @@ function eid_ensure_schema(PDO $pdo = null)
     eid_news_details($pdo);
     eid_swap_about_columns($pdo);
     eid_update_org_details($pdo);
+    eid_add_cases($pdo);
+}
+
+/**
+ * One-time addition of the «حالات تراحم» section in the place of the home page's first campaigns section. It starts empty
+ * and the site shows nothing for it; the campaigns stay there (marked «until_cases») until the first case is visible.
+ * Links to the campaigns' anchor go to the donations page, which keeps listing them. Guarded by 'cases_added'.
+ */
+function eid_add_cases(PDO $pdo)
+{
+    if (q("SELECT k FROM settings WHERE k = 'cases_added'", [], $pdo)) return;
+    $s = json_decode(file_get_contents(__DIR__ . '/seed.json'), true)['cases'] ?? null;
+    if (!$s) return;
+    $pdo->beginTransaction();
+    try {
+        q("INSERT INTO settings (k, v) VALUES ('cases_added', ?)", [json_encode(gmdate('c'))], $pdo);
+        $old = null;
+        $order = 1;
+        foreach (q('SELECT * FROM sections WHERE page_id IS NULL ORDER BY sort_order, id', [], $pdo) as $sec) {
+            if ($sec['type'] === 'campaigns' && empty(jparse($sec['content'])['listing_only'])) { $old = $sec; break; }
+            if ($sec['type'] === 'hero' && $order === 1) $order = (int)$sec['sort_order'] + 1;
+        }
+        if ($old) {
+            $order = (int)$old['sort_order'];
+            $c = jparse($old['content']);
+            $c['until_cases'] = true;
+            q('UPDATE sections SET content = ? WHERE id = ?', [jenc($c), (int)$old['id']], $pdo);
+            $anchor = trim((string)($c['anchor'] ?? ''));
+            if ($anchor !== '') {
+                q('UPDATE menu_items SET url = ? WHERE url = ?', ['/donate', "#$anchor"], $pdo);
+                foreach (['menu_items' => ['id', 'extra'], 'settings' => ['k', 'v'], 'sections' => ['id', 'content'], 'section_items' => ['id', 'content']] as $table => [$key, $col]) {
+                    foreach (q("SELECT $key AS id, $col AS c FROM $table" . ($table === 'settings' ? " WHERE k = 'site'" : ''), [], $pdo) as $r) {
+                        $text = str_replace(json_encode("#$anchor", JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), '"/donate"', (string)$r['c']);
+                        if ($text !== (string)$r['c']) q("UPDATE $table SET $col = ? WHERE $key = ?", [$text, $r['id']], $pdo);
+                    }
+                }
+            }
+        }
+        q('UPDATE sections SET sort_order = sort_order + 1 WHERE page_id IS NULL AND sort_order >= ?', [$order], $pdo);
+        q('INSERT INTO sections (type, name, sort_order, is_visible, content, page_id) VALUES (?, ?, ?, 1, ?, NULL)', [$s['type'], $s['name'], $order, jenc($s['content'])], $pdo);
+        $pdo->commit();
+    } catch (PDOException $e) {
+        $pdo->rollBack(); // another request is doing it right now, or the next one tries again
+    }
 }
 
 /**

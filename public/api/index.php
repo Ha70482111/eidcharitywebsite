@@ -8,6 +8,10 @@ class HttpError extends Exception
 
 require __DIR__ . '/db.php';
 require __DIR__ . '/auth.php';
+require __DIR__ . '/access.php';
+
+// Sections whose items take donations at /donate/<id>.
+define('EID_PROJECT_TYPES', "'campaigns', 'cases'");
 
 define('EID_UPLOAD_DIR', getenv('EID_UPLOAD_DIR') ?: dirname(__DIR__) . '/uploads');
 define('EID_MAX_UPLOAD', 5 * 1024 * 1024);
@@ -84,9 +88,13 @@ function public_sections($pageId)
     $items = array_map('item_row', q("SELECT * FROM section_items WHERE is_visible = 1 AND section_id IN ($ids) ORDER BY sort_order, id"));
     $pay = hero_pay_url();
     foreach ($sections as &$s) {
-        if (in_array($s['type'], ['hero', 'campaigns', 'gift'], true) && $pay !== '' && empty($s['content']->donate_action_url)) $s['content']->donate_action_url = $pay;
+        if (in_array($s['type'], ['hero', 'campaigns', 'cases', 'gift'], true) && $pay !== '' && empty($s['content']->donate_action_url)) $s['content']->donate_action_url = $pay;
         $s['items'] = array_values(array_filter($items, function ($i) use ($s) { return $i['section_id'] === $s['id']; }));
     }
+    unset($s);
+    // a campaigns section marked «until_cases» gives its place to the cases once there is one to show
+    $cases = array_filter($sections, function ($s) { return $s['type'] === 'cases' && $s['items']; });
+    if ($cases) $sections = array_values(array_filter($sections, function ($s) { return $s['type'] !== 'campaigns' || empty($s['content']->until_cases); }));
     return $sections;
 }
 function delete_section($id)
@@ -170,7 +178,7 @@ function route($method, $pattern, $handler)
         $keys[] = $m[1];
         return $m[1] === 'slug' ? '([A-Za-z0-9-]+)' : '(\d+)';
     }, $pattern) . '$#';
-    $routes[] = ['method' => $method, 're' => $re, 'keys' => $keys, 'handler' => $handler, 'auth' => strpos($pattern, '/api/admin') === 0];
+    $routes[] = ['method' => $method, 'pattern' => $pattern, 're' => $re, 'keys' => $keys, 'handler' => $handler, 'auth' => strpos($pattern, '/api/admin') === 0];
 }
 
 // First-run installer: saves DB credentials, creates tables + content + first admin.
@@ -227,7 +235,7 @@ route('GET', '/api/page/:slug', function ($ctx) {
 // A donation details page for one campaign card: its section's labels, the payment link and the other campaigns.
 route('GET', '/api/donate/:id', function ($ctx) {
     $rows = q("SELECT i.* FROM section_items i JOIN sections s ON s.id = i.section_id
-        WHERE i.id = ? AND i.is_visible = 1 AND s.is_visible = 1 AND s.type = 'campaigns'", [intv($ctx['params']['id'])]);
+        WHERE i.id = ? AND i.is_visible = 1 AND s.is_visible = 1 AND s.type IN (" . EID_PROJECT_TYPES . ')', [intv($ctx['params']['id'])]);
     if (!$rows) throw new HttpError(404, 'الحملة غير موجودة');
     $item = item_row($rows[0]);
     $section = section_row(must_find('sections', $item['section_id'], 'القسم'));
@@ -238,7 +246,7 @@ route('GET', '/api/donate/:id', function ($ctx) {
         [$item['section_id'], $item['id']]));
     $menu = array_map('menu_row', q('SELECT * FROM menu_items WHERE is_visible = 1'));
     return ['settings' => (object)get_setting('site', []), 'menu' => build_tree($menu),
-        'campaign' => $item, 'section' => ['id' => $section['id'], 'content' => $section['content']],
+        'campaign' => $item, 'section' => ['id' => $section['id'], 'type' => $section['type'], 'content' => $section['content']],
         'related' => array_slice($related, 0, 3), 'donate_action_url' => $payUrl];
 });
 
@@ -392,7 +400,7 @@ route('POST', '/api/forms/:id', function ($ctx) {
 });
 
 route('GET', '/api/auth/status', function ($ctx) {
-    return ['needsInstall' => false, 'needsSetup' => admin_count() === 0, 'user' => $ctx['user']];
+    return ['needsInstall' => false, 'needsSetup' => admin_count() === 0, 'user' => public_user($ctx['user'])];
 });
 
 route('POST', '/api/auth/setup', function ($ctx) {
@@ -401,7 +409,7 @@ route('POST', '/api/auth/setup', function ($ctx) {
     $password = str($ctx['body']['password'] ?? '', 200);
     validate_credentials($username, $password);
     $user = create_admin($username, $password);
-    return ['token' => sign_token($user), 'user' => $user];
+    return ['token' => sign_token($user), 'user' => public_user($user + ['role' => 'manager'])];
 });
 
 route('POST', '/api/auth/login', function ($ctx) {
@@ -413,8 +421,9 @@ route('POST', '/api/auth/login', function ($ctx) {
         throw new HttpError(401, 'اسم المستخدم أو كلمة المرور غير صحيحة');
     }
     clear_failures($ip);
-    $user = ['id' => (int)$rows[0]['id'], 'username' => $rows[0]['username']];
-    return ['token' => sign_token($user), 'user' => $user];
+    if (!admin_active($rows[0])) throw new HttpError(403, 'هذا الحساب موقوف. تواصل مع مدير الموقع.');
+    $user = admin_user($rows[0]);
+    return ['token' => sign_token($user), 'user' => public_user($user)];
 });
 
 // Admin: menu
@@ -460,8 +469,12 @@ route('POST', '/api/admin/menu/reorder', function ($ctx) {
 });
 
 // Admin: sub-pages
-route('GET', '/api/admin/pages', function () {
+route('GET', '/api/admin/pages', function ($ctx) {
     $pages = array_map('page_row', q('SELECT * FROM pages ORDER BY sort_order, id'));
+    if (!is_manager($ctx['user'])) {
+        $mine = editor_scope($ctx['user'])['pages'];
+        $pages = array_values(array_filter($pages, function ($p) use ($mine) { return in_array($p['id'], $mine, true); }));
+    }
     $counts = [];
     foreach (q('SELECT page_id, COUNT(*) AS n FROM sections WHERE page_id IS NOT NULL GROUP BY page_id') as $c) $counts[(int)$c['page_id']] = (int)$c['n'];
     foreach ($pages as &$p) $p['section_count'] = $counts[$p['id']] ?? 0;
@@ -567,10 +580,14 @@ route('POST', '/api/admin/pages/import-media', function ($ctx) {
 });
 
 // Admin: sections (?page=ID lists a sub-page's sections; without it, the home page's)
-route('GET', '/api/admin/sections', function () {
+route('GET', '/api/admin/sections', function ($ctx) {
     $pageId = isset($_GET['page']) && $_GET['page'] !== '' ? intv($_GET['page']) : null;
     [$where, $params] = page_scope($pageId);
     $sections = array_map('section_row', q("SELECT * FROM sections WHERE $where ORDER BY sort_order, id", $params));
+    if ($pageId === null && !is_manager($ctx['user'])) {
+        $mine = editor_scope($ctx['user'])['sections'];
+        $sections = array_values(array_filter($sections, function ($s) use ($mine) { return in_array($s['id'], $mine, true); }));
+    }
     $counts = [];
     foreach (q('SELECT section_id, COUNT(*) AS n FROM section_items GROUP BY section_id') as $c) $counts[(int)$c['section_id']] = (int)$c['n'];
     foreach ($sections as &$s) $s['item_count'] = $counts[$s['id']] ?? 0;
@@ -580,6 +597,7 @@ route('POST', '/api/admin/sections', function ($ctx) {
     $b = $ctx['body'];
     $type = str($b['type'] ?? '', 50);
     if (!preg_match('/^[a-z_]+$/', $type)) throw new HttpError(400, 'نوع القسم غير صالح');
+    if ($type === 'cases' && cases_section()) throw new HttpError(409, 'قسم «حالات تراحم» موجود بالفعل');
     $pageId = (!isset($b['page_id']) || $b['page_id'] === '') ? null : intv($b['page_id']);
     if ($pageId !== null) must_find('pages', $pageId, 'الصفحة');
     [$where, $params] = page_scope($pageId);
@@ -621,6 +639,7 @@ route('POST', '/api/admin/sections/reorder', function ($ctx) {
 route('POST', '/api/admin/sections/:id/duplicate', function ($ctx) {
     $id = intv($ctx['params']['id']);
     $s = section_row(must_find('sections', $id, 'القسم'));
+    if ($s['type'] === 'cases') throw new HttpError(409, 'قسم «حالات تراحم» موجود بالفعل، ومينفعش يتكرر');
     $content = (array)$s['content'];
     $content['anchor'] = !empty($content['anchor']) ? $content['anchor'] . '-2' : '';
     [$where, $params] = page_scope($s['page_id']);
@@ -637,9 +656,10 @@ route('POST', '/api/admin/sections/:id/duplicate', function ($ctx) {
 route('POST', '/api/admin/sections/:id/items', function ($ctx) {
     $sid = intv($ctx['params']['id']);
     $b = $ctx['body'];
-    must_find('sections', $sid, 'القسم');
+    $content = objv($b['content'] ?? null);
+    if (must_find('sections', $sid, 'القسم')['type'] === 'cases') $content = case_content($content);
     $r = q('INSERT INTO section_items (section_id, sort_order, is_visible, content) VALUES (?, ?, ?, ?)',
-        [$sid, next_order('section_items', 'WHERE section_id = ?', [$sid]), has($b, 'is_visible') ? boolv($b['is_visible']) : 1, jenc(objv($b['content'] ?? null))]);
+        [$sid, next_order('section_items', 'WHERE section_id = ?', [$sid]), has($b, 'is_visible') ? boolv($b['is_visible']) : 1, jenc($content)]);
     return item_row(must_find('section_items', $r['insertId'], 'العنصر'));
 });
 route('POST', '/api/admin/sections/:id/items/reorder', function ($ctx) {
@@ -650,9 +670,10 @@ route('PUT', '/api/admin/items/:id', function ($ctx) {
     $id = intv($ctx['params']['id']);
     $b = $ctx['body'];
     $cur = item_row(must_find('section_items', $id, 'العنصر'));
+    $content = has($b, 'content') ? objv($b['content']) : (array)$cur['content'];
+    if (has($b, 'content') && must_find('sections', $cur['section_id'], 'القسم')['type'] === 'cases') $content = case_content($content, $id);
     q('UPDATE section_items SET is_visible = ?, content = ? WHERE id = ?', [
-        has($b, 'is_visible') ? boolv($b['is_visible']) : $cur['is_visible'],
-        has($b, 'content') ? jenc(objv($b['content'])) : jenc((array)$cur['content']), $id]);
+        has($b, 'is_visible') ? boolv($b['is_visible']) : $cur['is_visible'], jenc($content), $id]);
     return item_row(must_find('section_items', $id, 'العنصر'));
 });
 route('DELETE', '/api/admin/items/:id', function ($ctx) {
@@ -731,17 +752,52 @@ route('GET', '/api/admin/uploads', function () {
     return $out;
 });
 
-// Admin: accounts
+// Admin: accounts (managers only — see authorize()). A manager can't demote, disable or delete their own
+// account, so the site always keeps at least one working manager.
+function admin_row($r)
+{
+    $u = admin_user($r);
+    return $u + ['created_at' => $r['created_at'], 'is_active' => admin_active($r)];
+}
+function rolev($v) { return $v === 'editor' ? 'editor' : 'manager'; }
+/** An editor's permissions: the menu items whose content they edit, and whether they enter the cases. */
+function perms_json($role, array $menu, $cases) { return jenc($role === 'editor' ? ['menu' => $menu, 'cases' => $cases] : ['menu' => []]); }
+function menu_idsv($v)
+{
+    $ids = array_values(array_unique(idsv($v ?? [])));
+    $known = array_map('intval', array_column(q('SELECT id FROM menu_items'), 'id'));
+    return array_values(array_filter($ids, function ($id) use ($known) { return in_array($id, $known, true); }));
+}
 route('GET', '/api/admin/admins', function () {
-    return array_map(function ($r) { return ['id' => (int)$r['id'], 'username' => $r['username'], 'created_at' => $r['created_at']]; },
-        q('SELECT id, username, created_at FROM admins ORDER BY id'));
+    return array_map('admin_row', q('SELECT * FROM admins ORDER BY id'));
 });
 route('POST', '/api/admin/admins', function ($ctx) {
-    $username = trim(str($ctx['body']['username'] ?? '', 100));
-    $password = str($ctx['body']['password'] ?? '', 200);
+    $b = $ctx['body'];
+    $username = trim(str($b['username'] ?? '', 100));
+    $password = str($b['password'] ?? '', 200);
     validate_credentials($username, $password);
     if (q('SELECT id FROM admins WHERE username = ?', [$username])) throw new HttpError(409, 'اسم المستخدم موجود بالفعل');
-    return create_admin($username, $password);
+    $user = create_admin($username, $password);
+    $role = rolev($b['role'] ?? 'manager');
+    q('UPDATE admins SET role = ?, perms = ? WHERE id = ?', [$role, perms_json($role, menu_idsv($b['menu'] ?? []), boolv($b['cases'] ?? false)), $user['id']]);
+    return admin_row(must_find('admins', $user['id'], 'الحساب'));
+});
+route('PUT', '/api/admin/admins/:id', function ($ctx) {
+    $id = intv($ctx['params']['id']);
+    $b = $ctx['body'];
+    $cur = admin_row(must_find('admins', $id, 'الحساب'));
+    $self = $id === $ctx['user']['id'];
+    $role = has($b, 'role') ? rolev($b['role']) : $cur['role'];
+    $active = has($b, 'is_active') ? boolv($b['is_active']) : $cur['is_active'];
+    if ($self && ($role !== 'manager' || !$active)) throw new HttpError(400, 'لا يمكنك إيقاف حسابك أو تحويله لمحرر');
+    $menu = has($b, 'menu') ? menu_idsv($b['menu']) : $cur['menu'];
+    q('UPDATE admins SET role = ?, is_active = ?, perms = ? WHERE id = ?', [$role, $active ? 1 : 0, perms_json($role, $menu, has($b, 'cases') ? boolv($b['cases']) : $cur['cases']), $id]);
+    if (has($b, 'password') && $b['password'] !== '') {
+        $pw = str($b['password'], 200);
+        if (slen($pw) < 8) throw new HttpError(400, 'كلمة المرور 8 أحرف على الأقل');
+        q('UPDATE admins SET password_hash = ? WHERE id = ?', [password_hash($pw, PASSWORD_DEFAULT), $id]);
+    }
+    return admin_row(must_find('admins', $id, 'الحساب'));
 });
 route('DELETE', '/api/admin/admins/:id', function ($ctx) {
     $id = intv($ctx['params']['id']);
@@ -750,6 +806,8 @@ route('DELETE', '/api/admin/admins/:id', function ($ctx) {
     q('DELETE FROM admins WHERE id = ?', [$id]);
     return ['ok' => true];
 });
+// The menu tree with what each item opens, for choosing an editor's permissions.
+route('GET', '/api/admin/access-menu', function () { return access_menu(); });
 route('PUT', '/api/admin/password', function ($ctx) {
     $row = q('SELECT * FROM admins WHERE id = ?', [$ctx['user']['id']])[0];
     if (!password_verify(str($ctx['body']['current'] ?? '', 200), $row['password_hash'])) throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة');
@@ -759,6 +817,7 @@ route('PUT', '/api/admin/password', function ($ctx) {
     return ['ok' => true];
 });
 
+require __DIR__ . '/cases.php'; // «حالات تراحم»: /api/cases and /api/admin/cases
 require __DIR__ . '/payments.php'; // SkipCash: /api/pay… and /api/admin/donations
 require __DIR__ . '/receipts.php'; // numbered receipts for paid donations: page, e-mail, settings
 require __DIR__ . '/reports.php'; // donation reports in /admin#/donations
@@ -792,7 +851,7 @@ function dispatch()
         if (!eid_config()) {
             if ($path === '/api/auth/status') return send_json(200, ['needsInstall' => true, 'needsSetup' => false, 'user' => null]);
             if ($path !== '/api/install') throw new HttpError(503, 'الموقع لم يُجهَّز بعد');
-        } elseif ($path === '/api/site' || $path === '/api/gift' || $path === '/api/auth/status' || $path === '/api/admin/entries' || $path === '/api/pay' || $path === '/api/admin/donations' || strpos($path, '/api/page/') === 0) {
+        } elseif ($path === '/api/site' || $path === '/api/gift' || $path === '/api/cases' || $path === '/api/admin/cases' || $path === '/api/auth/status' || $path === '/api/auth/login' || $path === '/api/admin/entries' || $path === '/api/pay' || $path === '/api/admin/donations' || strpos($path, '/api/page/') === 0) {
             eid_ensure_schema(); // creates tables on first run if config.php was written by hand
         } elseif (strpos($path, '/api/pay/') === 0 || strpos($path, '/api/account') === 0) {
             eid_ensure_schema(); // SkipCash's webhook may be the first request after an update
@@ -814,6 +873,7 @@ function dispatch()
                 if (!is_array($body)) throw new HttpError(400, 'JSON غير صالح');
             }
         }
+        if ($route['auth']) authorize($user, $method, $route['pattern'], $params, $body);
         $ip = $_SERVER['REMOTE_ADDR'] ?? '';
         send_json(200, ($route['handler'])(['params' => $params, 'body' => $body, 'user' => $user, 'ip' => $ip]));
     } catch (HttpError $e) {
