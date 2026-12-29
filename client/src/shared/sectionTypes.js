@@ -14,6 +14,8 @@ const bgLight = f('bg', 'لون الخلفية', 'select', { options: LIGHT_BG }
 const heading = [bi('eyebrow', 'العنوان الصغير'), bi('title', 'العنوان'), bi('subtitle', 'الوصف', 'textarea')]
 const FORM_KINDS = [['text', 'نص قصير'], ['email', 'بريد إلكتروني'], ['tel', 'رقم جوال'], ['number', 'رقم'], ['date', 'تاريخ'],
   ['select', 'قائمة منسدلة (اختيار واحد)'], ['checkboxes', 'اختيار متعدد'], ['textarea', 'نص طويل']]
+// Who a case («حالات تراحم») is for; also the filters on the site.
+export const GROUPS = [['adult', 'بالغين'], ['child', 'أطفال'], ['family', 'أسر']]
 const button = (key = 'button', label = 'نص الزر') => [bi(key, label), f(`${key}_url`, 'رابط الزر', 'url')]
 
 export const SECTION_TYPES = {
@@ -56,7 +58,8 @@ export const SECTION_TYPES = {
       bi('beneficiaries_label', 'نص «المستفيدون»'), bi('cta', 'نص زر البطاقة'), f('currency', 'العملة', 'text', { dir: 'ltr' }),
       f('amounts', 'المبالغ المقترحة في صفحة التبرع (مفصولة بفاصلة)', 'text', { dir: 'ltr', help: 'مثال: 50, 100, 250, 500' }),
       f('donate_action_url', 'رابط صفحة الدفع', 'url', { help: 'يُضاف له تلقائيًا: amount و type و campaign. لو تركته فارغًا يُستخدم رابط قسم الواجهة الرئيسية، أو بوابة SkipCash بعد تفعيلها.' }),
-      f('listing_only', 'إظهار الحملات في صفحة التبرعات فقط (مش في الصفحة)', 'bool', { help: 'كل الحملات بتظهر في صفحة التبرعات /donate. علّم هنا لو عايز القسم ده يختفي من الصفحة نفسها.' })],
+      f('listing_only', 'إظهار الحملات في صفحة التبرعات فقط (مش في الصفحة)', 'bool', { help: 'كل الحملات بتظهر في صفحة التبرعات /donate. علّم هنا لو عايز القسم ده يختفي من الصفحة نفسها.' }),
+      f('until_cases', 'يختفي من الصفحة لما تكون فيه حالات تراحم ظاهرة', 'bool', { help: 'الحملات نفسها بتفضل موجودة في صفحة التبرعات /donate.' })],
     item: { label: 'حملة', title: c => c.name, fields: [f('image', 'الصورة', 'image'), bi('name', 'اسم الحملة'), bi('location', 'المكان'),
       bi('category', 'التصنيف (مثال: كفالة الأيتام)'),
       bi('desc', 'الوصف المختصر', 'textarea'), bi('details', 'تفاصيل المشروع (تظهر في صفحة التبرع)', 'textarea'),
@@ -69,6 +72,26 @@ export const SECTION_TYPES = {
     defaults: () => ({ content: { anchor: '', bg: 'warm', eyebrow: b('', ''), title: b('حملات', 'Campaigns'), subtitle: b('', ''),
       pct_label: b('مكتمل', 'Complete'), target_label: b('الهدف', 'Target'), raised_label: b('جُمع', 'Raised'),
       beneficiaries_label: b('المستفيدون', 'Beneficiaries'), cta: b('ساهم الآن', 'Contribute Now'), currency: 'QAR' }, items: [] }),
+  },
+
+  cases: {
+    label: 'حالات تراحم',
+    description: 'بطاقات حالات إنسانية ببحث وتصفية والمبلغ المطلوب لكل حالة',
+    itemsPage: '#/cases', // the items have their own page in /admin, with its own permission
+    fields: [anchor, bgLight, bi('title', 'العنوان'), bi('subtitle', 'الوصف', 'textarea'),
+      f('home_count', 'عدد الحالات اللي تظهر في الصفحة الرئيسية', 'number', { help: 'الباقي بيظهر في صفحة كل الحالات /cases.' }), f('currency', 'العملة', 'text', { dir: 'ltr' }),
+      f('amounts', 'المبالغ المقترحة في صفحة التبرع (مفصولة بفاصلة)', 'text', { dir: 'ltr', help: 'مثال: 50, 100, 250, 500' }),
+      f('donate_action_url', 'رابط صفحة الدفع', 'url', { help: 'لو تركته فارغًا يُستخدم رابط قسم الواجهة الرئيسية، أو بوابة SkipCash بعد تفعيلها.' })],
+    item: { label: 'حالة', title: c => c.name, fields: [
+      bi('name', 'عنوان الحالة', 'text', { help: 'مثال: رجل عمره 52 سنة يحتاج إلى علاج. من غير اسم صاحب الحالة.' }),
+      f('number', 'رقم الحالة', 'text', { dir: 'ltr', help: 'اتركه فارغًا عشان ياخد الرقم التالي لوحده.' }),
+      f('group', 'الفئة', 'select', { options: GROUPS }),
+      bi('category', 'نوع الحالة (مثال: علاج، إيجار، ديون)'), bi('location', 'المكان (اختياري)'),
+      f('target', 'المبلغ المطلوب', 'number'), f('raised', 'المبلغ المجموع', 'number', { help: 'بتحدّثه إنت: الدفع أونلاين مش بيتجمع هنا لوحده.' }),
+      f('image', 'الصورة', 'image', { help: 'لو تركتها فارغة تظهر رسمة توضيحية حسب نوع الحالة.' }),
+      f('ai_image', 'الصورة مولّدة بالذكاء الاصطناعي (يظهر تنبيه عليها)', 'bool'),
+      bi('details', 'تفاصيل الحالة (تظهر في صفحتها)', 'textarea')] },
+    defaults: () => ({ content: { anchor: 'cases', bg: 'cream', title: b('حالات تراحم', 'Tarahum Cases'), subtitle: b('', ''), home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500' }, items: [] }),
   },
 
   centers: {

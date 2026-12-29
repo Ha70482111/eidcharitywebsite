@@ -44,7 +44,8 @@ function admin_active(array $r) { return !isset($r['is_active']) || (int)$r['is_
 function admin_user(array $r)
 {
     return ['id' => (int)$r['id'], 'username' => $r['username'], 'role' => ($r['role'] ?? '') === 'editor' ? 'editor' : 'manager',
-        'menu' => array_values(array_map('intval', (array)(jparse($r['perms'] ?? '')['menu'] ?? [])))];
+        'menu' => array_values(array_map('intval', (array)(jparse($r['perms'] ?? '')['menu'] ?? []))),
+        'cases' => !empty(jparse($r['perms'] ?? '')['cases'])];
 }
 
 /** The raw Authorization header, also on hosts that hide it from PHP. */

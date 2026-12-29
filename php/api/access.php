@@ -1,6 +1,6 @@
 <?php
 // Roles in /admin: a manager can do everything; an editor edits only the content that the menu items
-// assigned to them (and the items under them) link to.
+// assigned to them (and the items under them) link to, plus the cases («حالات تراحم») if they have that permission.
 
 function is_manager($user) { return ($user['role'] ?? 'manager') !== 'editor'; }
 
@@ -74,7 +74,7 @@ function editor_scope(array $user)
             elseif ($t) foreach ($t['sections'] as $s) $sections[$s] = true;
         }
     }
-    return $cache[$user['id']] = ['pages' => array_keys($pages), 'sections' => array_keys($sections)];
+    return $cache[$user['id']] = ['pages' => array_keys($pages), 'sections' => array_keys($sections), 'cases' => !empty($user['cases'])];
 }
 
 /** The user as /admin sees it: an editor also gets the pages and home-page sections they may edit. */
@@ -93,6 +93,13 @@ function section_allowed(array $scope, $sectionId, $whole = false)
     if (!$rows) return true; // the route answers 404
     if ($rows[0]['page_id'] !== null) return in_array((int)$rows[0]['page_id'], $scope['pages'], true);
     return !$whole && in_array((int)$sectionId, $scope['sections'], true);
+}
+
+/** May the editor add, edit, reorder and delete this section's items? Its own content, or the cases with that permission. */
+function items_allowed(array $scope, $sectionId)
+{
+    if ($scope['cases'] && q("SELECT id FROM sections WHERE id = ? AND type = 'cases'", [$sectionId])) return true;
+    return section_allowed($scope, $sectionId);
 }
 
 /** Runs before every /api/admin route; managers pass, editors only reach their own content. */
@@ -122,11 +129,16 @@ function authorize(array $user, $method, $pattern, array $params, array $body)
         case 'POST /api/admin/sections':
             $ok = isset($body['page_id']) && $body['page_id'] !== '' && in_array(intv($body['page_id']), $scope['pages'], true);
             break;
+        case 'GET /api/admin/cases':
+            $ok = $scope['cases'];
+            break;
         case 'GET /api/admin/sections/:id':
         case 'PUT /api/admin/sections/:id':
+            $ok = section_allowed($scope, $id);
+            break;
         case 'POST /api/admin/sections/:id/items':
         case 'POST /api/admin/sections/:id/items/reorder':
-            $ok = section_allowed($scope, $id);
+            $ok = items_allowed($scope, $id);
             break;
         case 'DELETE /api/admin/sections/:id':
         case 'POST /api/admin/sections/:id/duplicate':
@@ -139,7 +151,7 @@ function authorize(array $user, $method, $pattern, array $params, array $body)
         case 'PUT /api/admin/items/:id':
         case 'DELETE /api/admin/items/:id':
             $rows = q('SELECT section_id FROM section_items WHERE id = ?', [$id]);
-            $ok = !$rows || section_allowed($scope, (int)$rows[0]['section_id']);
+            $ok = !$rows || items_allowed($scope, (int)$rows[0]['section_id']);
             break;
     }
     if (!$ok) throw new HttpError(403, 'ليس لديك صلاحية على هذا الجزء. اطلب من مدير الموقع إضافته لصلاحياتك.');

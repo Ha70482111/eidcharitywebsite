@@ -4,7 +4,7 @@ import { useToast, VisibilityToggle, MoveButtons, PageHead, swap, pickLabel } fr
 import { FieldList } from './fields.jsx'
 import { SECTION_TYPES } from '../shared/sectionTypes.js'
 
-const blankFor = fields => Object.fromEntries(fields.map(f => [f.key, f.bi ? { ar: '', en: '' } : f.type === 'list' ? [] : f.type === 'bool' ? false : '']))
+export const blankFor = fields => Object.fromEntries(fields.map(f => [f.key, f.bi ? { ar: '', en: '' } : f.type === 'list' ? [] : f.type === 'bool' ? false : '']))
 
 export default function SectionEditor({ id }) {
   const toast = useToast()
@@ -94,7 +94,9 @@ export default function SectionEditor({ id }) {
         </div>
       </div>
 
-      {type.item && (
+      {type.itemsPage && <div className="ad-card"><a className="ad-btn ad-btn-primary" href={type.itemsPage}>إضافة وتعديل العناصر ({items.length})</a></div>}
+
+      {type.item && !type.itemsPage && (
         <div className="ad-card">
           <div className="ad-card-head">
             <h2>العناصر ({items.length})</h2>
@@ -114,7 +116,8 @@ export default function SectionEditor({ id }) {
   )
 }
 
-function ItemRow({ item, index, count, type, open, onToggleOpen, onMove, onChange, onRemove }) {
+// meta: an extra line under the title; count 0 hides the move buttons.
+export function ItemRow({ item, index, count, type, open, onToggleOpen, onMove, onChange, onRemove, meta = null }) {
   const toast = useToast()
   const [draft, setDraft] = useState(item.content)
   const [saving, setSaving] = useState(false)
@@ -125,7 +128,7 @@ function ItemRow({ item, index, count, type, open, onToggleOpen, onMove, onChang
 
   const save = async () => {
     setSaving(true)
-    try { onChange(await put(`/api/admin/items/${item.id}`, { content: draft })); toast('تم الحفظ') }
+    try { const it = await put(`/api/admin/items/${item.id}`, { content: draft }); onChange(it); setDraft(it.content); toast('تم الحفظ') }
     catch (e) { toast(e.message, 'error') } finally { setSaving(false) }
   }
   const toggle = async v => {
@@ -135,10 +138,11 @@ function ItemRow({ item, index, count, type, open, onToggleOpen, onMove, onChang
   return (
     <li className={`ad-row ad-row-item ${item.is_visible ? '' : 'ad-row-hidden'}`}>
       <div className="ad-row-line">
-        <div className="ad-row-order"><MoveButtons index={index} count={count} onMove={onMove} label={title} /></div>
+        {count > 0 && <div className="ad-row-order"><MoveButtons index={index} count={count} onMove={onMove} label={title} /></div>}
         {thumb ? <img className="ad-thumb" src={thumb} alt="" /> : null}
         <div className="ad-row-main">
           <button type="button" className="ad-row-title ad-link-btn" onClick={onToggleOpen} aria-expanded={open}>{title}{dirty ? ' •' : ''}</button>
+          {meta && <span className="ad-row-meta">{meta}</span>}
         </div>
         <div className="ad-row-actions">
           <VisibilityToggle visible={item.is_visible} onChange={toggle} label={title} />

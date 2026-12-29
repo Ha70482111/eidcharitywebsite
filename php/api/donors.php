@@ -164,7 +164,7 @@ function donor_donations(array $d)
     $rows = q("SELECT * FROM donations WHERE donor_id = ? AND is_test = ? AND (status IN ('paid', 'refunded', 'review') OR (status = 'pending' AND payment_id <> '' AND created_at > ?))
         ORDER BY COALESCE(paid_at, created_at) DESC, id DESC", [(int)$d['id'], $test, gmdate('c', time() - 3 * 86400)]);
     $open = []; // projects that still take donations
-    foreach (q("SELECT i.id FROM section_items i JOIN sections s ON s.id = i.section_id WHERE i.is_visible = 1 AND s.is_visible = 1 AND s.type = 'campaigns'") as $i) $open[(int)$i['id']] = true;
+    foreach (q("SELECT i.id FROM section_items i JOIN sections s ON s.id = i.section_id WHERE i.is_visible = 1 AND s.is_visible = 1 AND s.type IN (" . EID_PROJECT_TYPES . ')') as $i) $open[(int)$i['id']] = true;
     return array_map(function ($r) use ($open) {
         $c = jparse($r['content']);
         $status = $r['status'] === 'review' ? 'pending' : $r['status'];

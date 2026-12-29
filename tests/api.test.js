@@ -88,7 +88,7 @@ test('first-run installer', async () => {
 test('seeded site content', async () => {
   const { status, data } = await call('GET', '/api/site')
   assert.equal(status, 200)
-  assert.equal(data.sections.length, 13, 'includes the imported donation projects and gift sections')
+  assert.equal(data.sections.length, 14, 'includes the imported donation projects, gift and cases sections')
   assert.equal(data.sections[0].type, 'hero')
   assert.equal(data.sections[0].items.length, 4)
   assert.equal(data.menu.length, 6)
@@ -322,7 +322,7 @@ test('sub-pages imported from the old website', async () => {
   assert.ok(r.data.menu.length > 0 && r.data.settings.donate_label, 'sub-pages get the header and footer data too')
   assert.equal((await call('GET', '/api/page/organizational-structure', undefined, null)).status, 404, 'empty pages are imported hidden')
   assert.equal((await call('GET', '/api/page/no-such-page', undefined, null)).status, 404)
-  assert.equal((await call('GET', '/api/site', undefined, null)).data.sections.length, 13, 'home page keeps only its own sections')
+  assert.equal((await call('GET', '/api/site', undefined, null)).data.sections.length, 14, 'home page keeps only its own sections')
   const docs = (await call('GET', '/api/page/governance-policies', undefined, null)).data.sections[0]
   assert.equal(docs.type, 'documents')
   assert.equal(docs.items.length, 8)
@@ -387,7 +387,7 @@ test('existing database is upgraded once, without touching its content', () => {
     ]);`
   const out = require('node:child_process').execFileSync('php', ['-r', script], { env: { ...process.env, EID_DB_DRIVER: 'sqlite', EID_SQLITE_FILE: file } })
   const res = JSON.parse(out)
-  assert.equal(Number(res.home), 3, 'the live home-page section is kept, the gift section is added, and nothing is re-seeded')
+  assert.equal(Number(res.home), 4, 'the live home-page section is kept, the gift and cases sections are added once, and nothing is re-seeded')
   assert.equal(res.projects, 1, 'donation projects are imported once')
   assert.equal(res.donate, '/donate', 'the header donate button opens the donations page')
   assert.equal(res.gift, 1, 'the gift section is added once')
@@ -1132,4 +1132,77 @@ test('donor accounts', async () => {
   assert.equal((await thief('POST', '/api/account/login', { email: 'new@example.com', password: 'huda-pass-3' })).status, 429)
   assert.equal((await call('POST', '/api/auth/login', { username: 'admin', password: 'new-secret-9' }, null)).status, 200)
   fs.rmSync(file)
+})
+
+test('cases («حالات تراحم»): entered by an editor with that permission only, shown in the place of the campaigns', async () => {
+  const site = async () => (await call('GET', '/api/site', undefined, null)).data
+  let s = await site()
+  const at = s.sections.findIndex(x => x.type === 'cases')
+  const sec = s.sections[at]
+  assert.deepEqual([sec.items.length, s.sections[at + 1].type, s.sections[at + 1].content.until_cases], [0, 'campaigns', true], 'empty, right before the campaigns it replaces')
+  assert.ok(!JSON.stringify(s.menu).includes('"#campaigns"'), 'links to the campaigns go to the donations page')
+  const campaigns = s.sections[at + 1]
+
+  // a manager gives an account the cases and nothing else
+  let r = await call('POST', '/api/admin/admins', { username: 'cases', password: 'cases-pass-1', role: 'editor', menu: [], cases: true })
+  assert.deepEqual([r.data.role, r.data.menu, r.data.cases], ['editor', [], true])
+  const editorId = r.data.id
+  r = await call('POST', '/api/auth/login', { username: 'cases', password: 'cases-pass-1' }, null)
+  const ed = r.data.token
+  assert.deepEqual(r.data.user.scope, { pages: [], sections: [], cases: true })
+  const items = `/api/admin/sections/${sec.id}/items`
+  const one = { name: { ar: 'رجل يحتاج إلى علاج', en: '' }, group: 'adult', target: 1000, raised: 100 }
+  for (const bad of [{ name: { ar: ' ', en: 'x' } }, { target: '' }, { target: -5 }, { raised: 'abc' }]) assert.equal((await call('POST', items, { content: { ...one, ...bad } }, ed)).status, 400)
+  const first = (await call('POST', items, { content: one }, ed)).data
+  assert.equal(first.content.number, '1001', 'the next free number')
+  const second = (await call('POST', items, { content: { ...one, number: '2665', group: 'other' }, is_visible: false }, ed)).data
+  assert.deepEqual([second.content.number, second.content.group], ['2665', ''])
+  assert.equal((await call('POST', items, { content: { ...one, number: '2665' } }, ed)).status, 409)
+  assert.equal((await call('PUT', `/api/admin/items/${second.id}`, { content: { ...second.content, raised: 250 } }, ed)).data.content.number, '2665', 'keeps its own number')
+  assert.equal((await call('POST', `${items}/reorder`, { ids: [second.id, first.id] }, ed)).status, 200)
+  r = await call('GET', '/api/admin/cases', undefined, ed)
+  assert.deepEqual(r.data.cases.map(x => [x.id, x.is_visible, x.online]), [[second.id, false, 0], [first.id, true, 0]])
+
+  // nothing else is open to them
+  for (const url of ['/api/admin/menu', '/api/admin/settings', '/api/admin/admins', '/api/admin/entries', '/api/admin/donations', '/api/admin/donations/report', `/api/admin/sections/${sec.id}`]) assert.equal((await call('GET', url, undefined, ed)).status, 403, url)
+  assert.equal((await call('PUT', `/api/admin/sections/${sec.id}`, { is_visible: false }, ed)).status, 403)
+  assert.equal((await call('POST', `/api/admin/sections/${campaigns.id}/items`, { content: {} }, ed)).status, 403)
+  for (const m of ['PUT', 'DELETE']) assert.equal((await call(m, `/api/admin/items/${campaigns.items[0].id}`, {}, ed)).status, 403)
+
+  // the site: the case takes the campaigns' place on the home page; the campaigns stay on /donate
+  s = await site()
+  assert.deepEqual(s.sections.find(x => x.type === 'cases').items.map(i => i.id), [first.id])
+  assert.ok(!s.sections.some(x => x.id === campaigns.id))
+  const groups = (await call('GET', '/api/donations', undefined, null)).data.donations
+  assert.ok(groups.some(g => g.id === campaigns.id) && !groups.some(g => g.id === sec.id))
+  r = await call('GET', '/api/cases', undefined, null)
+  assert.deepEqual(r.data.cases.items.map(i => i.id), [first.id], 'hidden cases stay hidden')
+  r = await call('GET', `/api/donate/${first.id}`, undefined, null)
+  assert.deepEqual([r.status, r.data.section.type], [200, 'cases'])
+  assert.equal((await call('GET', `/api/donate/${second.id}`, undefined, null)).status, 404)
+
+  // paying for a case, and what the case's page in /admin shows for it
+  const file = path.join(tmp, 'skipcash.php')
+  fs.writeFileSync(file, "<?php\nreturn ['mode' => 'live', 'client_id' => 'client-1', 'key_id' => 'key-1', 'key_secret' => 'secret-1', 'webhook_key' => 'hook-1'];\n")
+  r = await call('POST', '/api/pay', { first_name: 'هدى', last_name: 'سالم', phone: '55550001', amount: 40, items: [{ id: String(first.id), amount: 40 }] }, null)
+  assert.equal(r.status, 200, r.data.error)
+  const id = r.data.pay_url.split('/').pop()
+  skipcash.payments[id].statusId = 2
+  assert.equal((await call('GET', `/api/pay/status?id=${id}`, undefined, null)).data.status, 'paid')
+  fs.rmSync(file)
+  assert.equal((await call('GET', '/api/admin/cases', undefined, ed)).data.cases.find(x => x.id === first.id).online, 40)
+  const project = (await call('GET', '/api/admin/donations/projects')).data.projects.find(p => p.id === String(first.id))
+  assert.deepEqual([project.name, project.online, project.state], [one.name.ar, 40, 'active'])
+
+  // one cases section only; taking the permission away closes the page at once
+  assert.equal((await call('POST', '/api/admin/sections', { type: 'cases' })).status, 409)
+  assert.equal((await call('POST', `/api/admin/sections/${sec.id}/duplicate`)).status, 409)
+  assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { menu: [] })).data.cases, true, 'other changes keep it')
+  assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { cases: false })).data.cases, false)
+  assert.equal((await call('GET', '/api/admin/cases', undefined, ed)).status, 403)
+  assert.equal((await call('DELETE', `/api/admin/items/${first.id}`, undefined, ed)).status, 403)
+
+  // with no visible case the campaigns are back
+  for (const x of [first, second]) assert.equal((await call('DELETE', `/api/admin/items/${x.id}`)).status, 200)
+  assert.ok((await site()).sections.some(x => x.id === campaigns.id))
 })

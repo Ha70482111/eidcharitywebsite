@@ -3,6 +3,7 @@ import { useLang, useT, Link, lines, live } from './lang.jsx'
 import { Icon, ICONS, Arrow, Pin, Lock, Check, M, MD, G, GT, N, NM } from '../shared/icons.jsx'
 import { addToCart } from './cart.js'
 import { CartIcon } from './CartPage.jsx'
+import { CasesSection } from './Cases.jsx'
 import GiftCard from './GiftCard.jsx'
 import { CardImage, partnerLogo } from './placeholder.jsx'
 
@@ -821,7 +822,7 @@ function Form({ section, content: c, items }) {
 }
 
 export const SECTION_COMPONENTS = {
-  hero: Hero, gates: Gates, campaigns: Campaigns, centers: Centers, impact: Impact, story: Story,
+  hero: Hero, gates: Gates, campaigns: Campaigns, cases: CasesSection, centers: Centers, impact: Impact, story: Story,
   projects: Projects, governance: Governance, join: Join, media: Media, partners: Partners,
   cards: Cards, text_block: TextBlock, cta_banner: CtaBanner, documents: Documents, gift: Gift, form: Form,
 }

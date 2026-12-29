@@ -307,3 +307,7 @@ button.dr-stat { cursor: pointer; }
   .dr-table { font-size: 11px; }
   .dr-table th, .dr-table td { padding: 6px; }
 }
+
+/* Cases (حالات تراحم) */
+.ad-cases-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 18px 0 0; }
+.ad-cases-tools .ad-input { flex: 1 1 240px; width: auto; }

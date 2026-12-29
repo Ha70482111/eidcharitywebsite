@@ -4,6 +4,8 @@ import { useToast, PageHead, isManager } from './ui.jsx'
 
 const ROLES = { manager: 'مدير الموقع', editor: 'محرر' }
 
+const BLANK = { username: '', password: '', role: 'editor', menu: [], cases: false }
+
 export default function AccountPage({ user }) {
   const manager = isManager(user)
   return (
@@ -20,7 +22,7 @@ function Accounts({ user }) {
   const [admins, setAdmins] = useState([])
   const [menu, setMenu] = useState(null)
   const [open, setOpen] = useState(null) // account id whose permissions are open
-  const [nu, setNu] = useState({ username: '', password: '', role: 'editor', menu: [] })
+  const [nu, setNu] = useState(BLANK)
 
   const load = () => get('/api/admin/admins').then(setAdmins).catch(e => toast(e.message, 'error'))
   useEffect(() => {
@@ -32,7 +34,7 @@ function Accounts({ user }) {
     e.preventDefault()
     try {
       await post('/api/admin/admins', nu)
-      setNu({ username: '', password: '', role: 'editor', menu: [] })
+      setNu(BLANK)
       toast('تمت إضافة الحساب')
       load()
     } catch (err) { toast(err.message, 'error') }
@@ -63,6 +65,7 @@ function Accounts({ user }) {
       <p className="ad-help">
         <strong>مدير الموقع</strong> يعدّل كل حاجة ويضيف الحسابات. <strong>المحرر</strong> يعدّل بس محتوى عناصر المنيو اللي تختارها له
         (العنصر الرئيسي أو المجموعة بيدّي كل اللي تحتها): الصفحات الفرعية بكل أقسامها، وأقسام الصفحة الرئيسية اللي الرابط بيشاور عليها (زي <span dir="ltr">#media</span>).
+        ولو عايز حد يدخّل الحالات بس، علّم له على «حالات تراحم» وسيب المنيو فاضية.
       </p>
       <ul className="ad-rows">
         {admins.map(a => (
@@ -72,7 +75,7 @@ function Accounts({ user }) {
                 <span className="ad-row-title" dir="ltr">{a.username}</span>
                 <span className="ad-row-meta">
                   {ROLES[a.role]}
-                  {a.role === 'editor' && ` · ${a.menu.length ? `${a.menu.length} عنصر من المنيو` : 'بدون صلاحيات لسه'}`}
+                  {a.role === 'editor' && ` · ${[a.cases && 'حالات تراحم', a.menu.length > 0 && `${a.menu.length} عنصر من المنيو`].filter(Boolean).join(' + ') || 'بدون صلاحيات لسه'}`}
                   {!a.is_active && ' · موقوف'}
                   {a.id === user.id && ' · حسابك الحالي'}
                 </span>
@@ -96,8 +99,8 @@ function Accounts({ user }) {
             </div>
             {open === a.id && (
               <div className="ad-row-editor">
-                <EditorPerms menu={menu} initial={a.menu} onCancel={() => setOpen(null)}
-                  onSave={async ids => { if (await update(a, { menu: ids }, 'تم حفظ الصلاحيات')) setOpen(null) }} />
+                <EditorPerms menu={menu} initial={a} onCancel={() => setOpen(null)}
+                  onSave={async perms => { if (await update(a, perms, 'تم حفظ الصلاحيات')) setOpen(null) }} />
               </div>
             )}
           </li>
@@ -118,7 +121,7 @@ function Accounts({ user }) {
             </label>
           </div>
         </div>
-        {nu.role === 'editor' && <MenuPicker menu={menu} value={nu.menu} onChange={ids => setNu({ ...nu, menu: ids })} />}
+        {nu.role === 'editor' && <PermsFields menu={menu} value={nu} onChange={p => setNu({ ...nu, ...p })} />}
         <div className="ad-form-actions"><button className="ad-btn ad-btn-primary">إضافة الحساب</button></div>
       </form>
     </div>
@@ -126,14 +129,30 @@ function Accounts({ user }) {
 }
 
 function EditorPerms({ menu, initial, onSave, onCancel }) {
-  const [ids, setIds] = useState(initial)
+  const [perms, setPerms] = useState({ menu: initial.menu, cases: initial.cases })
   return (
     <>
-      <MenuPicker menu={menu} value={ids} onChange={setIds} />
+      <PermsFields menu={menu} value={perms} onChange={p => setPerms({ ...perms, ...p })} />
       <div className="ad-form-actions">
-        <button type="button" className="ad-btn ad-btn-primary" onClick={() => onSave(ids)}>حفظ الصلاحيات</button>
+        <button type="button" className="ad-btn ad-btn-primary" onClick={() => onSave(perms)}>حفظ الصلاحيات</button>
         <button type="button" className="ad-btn ad-btn-light" onClick={onCancel}>إلغاء</button>
       </div>
+    </>
+  )
+}
+
+// What an editor may do: enter the cases, and edit the content of menu items.
+function PermsFields({ menu, value, onChange }) {
+  return (
+    <>
+      <fieldset className="ad-field ad-wide" style={{ marginTop: 12 }}>
+        <legend className="ad-label">إدخال الحالات</legend>
+        <label className="ad-perm">
+          <input type="checkbox" checked={value.cases} onChange={e => onChange({ cases: e.target.checked })} />
+          <span>حالات تراحم<span className="ad-row-meta"> — يضيف ويعدّل ويخفي ويحذف كل الحالات</span></span>
+        </label>
+      </fieldset>
+      <MenuPicker menu={menu} value={value.menu} onChange={ids => onChange({ menu: ids })} />
     </>
   )
 }

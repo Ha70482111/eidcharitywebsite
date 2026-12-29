@@ -2271,6 +2271,26 @@
    }
   ]
  },
+ "cases": {
+  "type": "cases",
+  "name": "حالات تراحم",
+  "content": {
+   "anchor": "cases",
+   "bg": "cream",
+   "title": {
+    "ar": "حالات تراحم",
+    "en": "Tarahum Cases"
+   },
+   "subtitle": {
+    "ar": "ساهم في تفريج كربة أصحاب الحالات الإنسانية، وكن سببًا في إدخال الفرح عليهم بإذن الله.",
+    "en": "Help relieve the hardship of people in need, and be a reason for their joy, God willing."
+   },
+   "home_count": 6,
+   "currency": "QAR",
+   "amounts": "50, 100, 250, 500",
+   "donate_action_url": ""
+  }
+ },
  "pages": [
   {
    "slug": "about",
