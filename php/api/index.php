@@ -819,6 +819,7 @@ route('PUT', '/api/admin/password', function ($ctx) {
 
 require __DIR__ . '/cases.php'; // «حالات تراحم»: /api/cases and /api/admin/cases
 require __DIR__ . '/payments.php'; // SkipCash: /api/pay… and /api/admin/donations
+require __DIR__ . '/mailer.php';
 require __DIR__ . '/receipts.php'; // numbered receipts for paid donations: page, e-mail, settings
 require __DIR__ . '/reports.php'; // donation reports in /admin#/donations
 require __DIR__ . '/donors.php'; // donor accounts: /api/account…

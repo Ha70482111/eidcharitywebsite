@@ -1,5 +1,5 @@
 # Only index.php may be requested directly; config, seed data and helpers stay private.
-<FilesMatch "^(config\.php|db\.php|auth\.php|payments\.php|receipts\.php|skipcash\.php|skipcash\.sample\.php|seed\.json)$">
+<FilesMatch "^(config\.php|db\.php|auth\.php|payments\.php|receipts\.php|mailer\.php|smtp\.php|smtp\.sample\.php|skipcash\.php|skipcash\.sample\.php|seed\.json)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
