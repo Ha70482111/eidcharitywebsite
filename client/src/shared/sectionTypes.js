@@ -89,7 +89,7 @@ export const SECTION_TYPES = {
       bi('category', 'نوع الحالة (مثال: علاج، إيجار، ديون)'), bi('location', 'المكان (اختياري)'),
       f('target', 'المبلغ المطلوب', 'number'), f('raised', 'المبلغ المجموع', 'number', { help: 'بتحدّثه إنت: الدفع أونلاين مش بيتجمع هنا لوحده.' }),
       f('image', 'الصورة', 'image', { help: 'لو تركتها فارغة تظهر رسمة توضيحية حسب نوع الحالة.' }),
-      f('ai_image', 'الصورة مولّدة بالذكاء الاصطناعي (يظهر تنبيه عليها)', 'bool'),
+      f('ai_image', 'صورة توضيحية، مش صورة صاحب الحالة (يظهر تنبيه عليها في الموقع)', 'bool'),
       bi('details', 'تفاصيل الحالة (تظهر في صفحتها)', 'textarea')] },
     defaults: () => ({ content: { anchor: 'cases', bg: 'warm', title: b('حالات تراحم', 'Tarahum Cases'), subtitle: b('', ''), home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500' }, items: [] }),
   },
