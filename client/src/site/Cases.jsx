@@ -40,9 +40,9 @@ function useTxt() {
 export function CasesSection({ content: c, items }) {
   const t = useT()
   if (!items.length) return null
-  const bg = { white: '#fff', cream: '#FAFAF8', warm: '#F4F2EE' }[c.bg] || '#FAFAF8'
+  const bg = { white: '#fff', cream: '#FAFAF8', warm: '#F4F2EE' }[c.bg] || '#F4F2EE'
   return (
-    <section id={c.anchor || undefined} className="ec-section" style={{ background: bg }}>
+    <section id={c.anchor || undefined} className="ec-section ec-cs-section" style={{ background: bg }}>
       <div className="ec-inner">
         <CaseList c={c} items={items} limit={Number(c.home_count) || 6} head={
           <div>

@@ -328,7 +328,7 @@ const gift = { type: 'gift', name: 'أغلى هدية (الإهداء)', content
 // The «حالات تراحم» section, added once to every database in the place of the home page's campaigns (eid_add_cases).
 // It has no cases: they are real people's needs, entered in /admin#/cases.
 const cases = { type: 'cases', name: 'حالات تراحم', content: {
-    anchor: 'cases', bg: 'cream', title: b('حالات تراحم', 'Tarahum Cases'),
+    anchor: 'cases', bg: 'warm', title: b('حالات تراحم', 'Tarahum Cases'),
     subtitle: b('ساهم في تفريج كربة أصحاب الحالات الإنسانية، وكن سببًا في إدخال الفرح عليهم بإذن الله.', 'Help relieve the hardship of people in need, and be a reason for their joy, God willing.'),
     home_count: 6, currency: 'QAR', amounts: '50, 100, 250, 500', donate_action_url: '',
   } }
