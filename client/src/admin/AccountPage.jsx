@@ -65,7 +65,7 @@ function Accounts({ user }) {
       <p className="ad-help">
         <strong>مدير الموقع</strong> يعدّل كل حاجة ويضيف الحسابات. <strong>المحرر</strong> يعدّل بس محتوى عناصر المنيو اللي تختارها له
         (العنصر الرئيسي أو المجموعة بيدّي كل اللي تحتها): الصفحات الفرعية بكل أقسامها، وأقسام الصفحة الرئيسية اللي الرابط بيشاور عليها (زي <span dir="ltr">#media</span>).
-        ولو عايز حد يدخّل الحالات بس، علّم له على «حالات تراحم» وسيب المنيو فاضية.
+        ولو عايز حد يدخّل الحالات وأبواب الخير بس، علّم له على «حالات تراحم وأبواب الخير» وسيب المنيو فاضية.
       </p>
       <ul className="ad-rows">
         {admins.map(a => (
@@ -75,7 +75,7 @@ function Accounts({ user }) {
                 <span className="ad-row-title" dir="ltr">{a.username}</span>
                 <span className="ad-row-meta">
                   {ROLES[a.role]}
-                  {a.role === 'editor' && ` · ${[a.cases && 'حالات تراحم', a.menu.length > 0 && `${a.menu.length} عنصر من المنيو`].filter(Boolean).join(' + ') || 'بدون صلاحيات لسه'}`}
+                  {a.role === 'editor' && ` · ${[a.cases && 'حالات تراحم وأبواب الخير', a.menu.length > 0 && `${a.menu.length} عنصر من المنيو`].filter(Boolean).join(' + ') || 'بدون صلاحيات لسه'}`}
                   {!a.is_active && ' · موقوف'}
                   {a.id === user.id && ' · حسابك الحالي'}
                 </span>
@@ -141,15 +141,15 @@ function EditorPerms({ menu, initial, onSave, onCancel }) {
   )
 }
 
-// What an editor may do: enter the cases, and edit the content of menu items.
+// What an editor may do: enter the cases and the giving areas, and edit the content of menu items.
 function PermsFields({ menu, value, onChange }) {
   return (
     <>
       <fieldset className="ad-field ad-wide" style={{ marginTop: 12 }}>
-        <legend className="ad-label">إدخال الحالات</legend>
+        <legend className="ad-label">إدخال البيانات</legend>
         <label className="ad-perm">
           <input type="checkbox" checked={value.cases} onChange={e => onChange({ cases: e.target.checked })} />
-          <span>حالات تراحم<span className="ad-row-meta"> — يضيف ويعدّل ويخفي ويحذف كل الحالات</span></span>
+          <span>حالات تراحم وأبواب الخير<span className="ad-row-meta"> — يضيف ويعدّل ويخفي ويحذف كل الحالات، وكل الأبواب في قسم «أبواب الخير» بالرئيسية</span></span>
         </label>
       </fieldset>
       <MenuPicker menu={menu} value={value.menu} onChange={ids => onChange({ menu: ids })} />

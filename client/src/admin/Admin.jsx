@@ -150,7 +150,8 @@ const NAV = [
 function editorNav(scope) {
   return [
     scope.cases && ['/cases', 'حالات تراحم'],
-    scope.sections.length > 0 && ['/sections', 'أقسام من الصفحة الرئيسية'],
+    scope.gates && [`/sections/${scope.gates}`, 'أبواب الخير'],
+    scope.sections.some(id => id !== scope.gates) && ['/sections', 'أقسام من الصفحة الرئيسية'],
     scope.pages.length > 0 && ['/pages', 'صفحاتي'],
     ['/account', 'حسابي'],
   ].filter(Boolean)
@@ -165,9 +166,11 @@ function Shell({ user, onLogout }) {
   const sectionMatch = /^\/sections\/(\d+)$/.exec(route)
   const pageMatch = /^\/pages\/(\d+)$/.exec(route)
   const nav = manager ? NAV : editorNav(user.scope)
+  // the longest matching link, so a section with its own link doesn't also light up the sections list
+  const active = nav.map(([p]) => p).filter(p => route === p || route.startsWith(p + '/')).sort((a, b) => b.length - a.length)[0]
 
   let page
-  if (sectionMatch) page = <SectionEditor id={Number(sectionMatch[1])} />
+  if (sectionMatch) page = <SectionEditor key={sectionMatch[1]} id={Number(sectionMatch[1])} />
   else if (pageMatch) page = <SectionsPage pageId={Number(pageMatch[1])} />
   else if (route === '/account') page = <AccountPage user={user} />
   else {
@@ -194,8 +197,8 @@ function Shell({ user, onLogout }) {
         <nav aria-label="أقسام لوحة التحكم">
           {nav.map(([path, label]) => (
             <a key={path} href={`#${path}`} onClick={() => setNavOpen(false)}
-              className={`ad-nav-link ${route === path || route.startsWith(path + '/') ? 'active' : ''}`}
-              aria-current={route === path || route.startsWith(path + '/') ? 'page' : undefined}>
+              className={`ad-nav-link ${active === path ? 'active' : ''}`}
+              aria-current={active === path ? 'page' : undefined}>
               {label}{path === '/entries' && unread > 0 && <span className="ad-badge">{unread}</span>}
             </a>
           ))}
