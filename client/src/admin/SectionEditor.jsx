@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { get, post, put, del } from './api.js'
-import { useToast, VisibilityToggle, MoveButtons, PageHead, swap, pickLabel } from './ui.jsx'
+import { useToast, useUser, VisibilityToggle, MoveButtons, PageHead, swap, pickLabel } from './ui.jsx'
 import { FieldList } from './fields.jsx'
 import { SECTION_TYPES } from '../shared/sectionTypes.js'
 
@@ -8,6 +8,7 @@ export const blankFor = fields => Object.fromEntries(fields.map(f => [f.key, f.b
 
 export default function SectionEditor({ id }) {
   const toast = useToast()
+  const ownLink = useUser()?.scope?.gates === id // opened from the editor's menu, not from a list of sections
   const [section, setSection] = useState(null)
   const [draft, setDraft] = useState(null)
   const [items, setItems] = useState([])
@@ -76,7 +77,7 @@ export default function SectionEditor({ id }) {
 
   return (
     <>
-      <a href={back} className="ad-back">→ كل الأقسام</a>
+      {!ownLink && <a href={back} className="ad-back">→ كل الأقسام</a>}
       <PageHead title={draft.name || type.label}>
         <VisibilityToggle visible={section.is_visible} onChange={toggleSection} label="القسم" />
         <button type="button" className="ad-btn ad-btn-primary" onClick={save} disabled={saving || !dirty}>{saving ? 'جارِ الحفظ…' : dirty ? 'حفظ التغييرات' : 'محفوظ'}</button>

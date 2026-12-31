@@ -1167,7 +1167,16 @@ test('cases («حالات تراحم»): entered by an editor with that permissi
   const editorId = r.data.id
   r = await call('POST', '/api/auth/login', { username: 'cases', password: 'cases-pass-1' }, null)
   const ed = r.data.token
-  assert.deepEqual(r.data.user.scope, { pages: [], sections: [], cases: true })
+  const gates = s.sections.find(x => x.type === 'gates')
+  assert.deepEqual(r.data.user.scope, { pages: [], sections: [gates.id], cases: true, gates: gates.id })
+  // the same permission covers «أبواب الخير»: its texts and items, but not deleting or copying the section
+  assert.equal((await call('PUT', `/api/admin/sections/${gates.id}`, { content: gates.content }, ed)).status, 200)
+  const gate = await call('POST', `/api/admin/sections/${gates.id}/items`, { content: { name: { ar: 'باب جديد', en: '' }, icon: 'gift', url: '/donate' } }, ed)
+  assert.equal(gate.status, 200)
+  assert.equal((await call('PUT', `/api/admin/items/${gate.data.id}`, { is_visible: false }, ed)).status, 200)
+  assert.equal((await call('DELETE', `/api/admin/items/${gate.data.id}`, undefined, ed)).status, 200)
+  assert.equal((await call('DELETE', `/api/admin/sections/${gates.id}`, undefined, ed)).status, 403)
+  assert.equal((await call('POST', `/api/admin/sections/${gates.id}/duplicate`, {}, ed)).status, 403)
   const items = `/api/admin/sections/${sec.id}/items`
   const one = { name: { ar: 'رجل يحتاج إلى علاج', en: '' }, group: 'adult', target: 1000, raised: 100 }
   for (const bad of [{ name: { ar: ' ', en: 'x' } }, { target: '' }, { target: -5 }, { raised: 'abc' }]) assert.equal((await call('POST', items, { content: { ...one, ...bad } }, ed)).status, 400)
@@ -1218,6 +1227,7 @@ test('cases («حالات تراحم»): entered by an editor with that permissi
   assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { menu: [] })).data.cases, true, 'other changes keep it')
   assert.equal((await call('PUT', `/api/admin/admins/${editorId}`, { cases: false })).data.cases, false)
   assert.equal((await call('GET', '/api/admin/cases', undefined, ed)).status, 403)
+  assert.equal((await call('GET', `/api/admin/sections/${gates.id}`, undefined, ed)).status, 403)
   assert.equal((await call('DELETE', `/api/admin/items/${first.id}`, undefined, ed)).status, 403)
 
   // with no visible case the campaigns are back

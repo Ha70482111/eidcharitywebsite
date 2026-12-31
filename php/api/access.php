@@ -1,6 +1,7 @@
 <?php
 // Roles in /admin: a manager can do everything; an editor edits only the content that the menu items
-// assigned to them (and the items under them) link to, plus the cases («حالات تراحم») if they have that permission.
+// assigned to them (and the items under them) link to, plus the cases («حالات تراحم») and the home page's
+// giving areas («أبواب الخير», its first gates section) if they have the "cases" permission.
 
 function is_manager($user) { return ($user['role'] ?? 'manager') !== 'editor'; }
 
@@ -74,7 +75,12 @@ function editor_scope(array $user)
             elseif ($t) foreach ($t['sections'] as $s) $sections[$s] = true;
         }
     }
-    return $cache[$user['id']] = ['pages' => array_keys($pages), 'sections' => array_keys($sections), 'cases' => !empty($user['cases'])];
+    $gates = null;
+    if (!empty($user['cases'])) {
+        $rows = q("SELECT id FROM sections WHERE type = 'gates' AND page_id IS NULL ORDER BY sort_order, id LIMIT 1");
+        if ($rows) $sections[$gates = (int)$rows[0]['id']] = true;
+    }
+    return $cache[$user['id']] = ['pages' => array_keys($pages), 'sections' => array_keys($sections), 'cases' => !empty($user['cases']), 'gates' => $gates];
 }
 
 /** The user as /admin sees it: an editor also gets the pages and home-page sections they may edit. */
